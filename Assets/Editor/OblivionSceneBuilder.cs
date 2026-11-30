@@ -176,7 +176,7 @@ public static class OblivionSceneBuilder
         l.color = new Color(0.25f, 1f, 0.55f);
 
         Set(me, "exitLight", l);
-        Set(me, "exitRenderers", new Renderer[] { exit.GetComponent<Renderer>() });
+        Set(me, "glowRenderers", new Renderer[] { exit.GetComponent<Renderer>() });
     }
 
     // ── HUD, menu e painel de vitória ────────────────────────────────────

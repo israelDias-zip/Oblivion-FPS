@@ -1,25 +1,36 @@
 #if UNITY_EDITOR
+using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.UI;
 
 /// <summary>
-/// Oblivion - OblivionMazeBuilder v2 (script de EDITOR)
-/// Gera o labirinto (13 x 11 células de 4 m), move o Player para o início,
-/// posiciona a saída e cria os WrongPathTrigger nos becos sem saída.
-/// As paredes, o chão e o teto recebem materiais "sujos" gerados por código
-/// (manchas, limo, escorridos e normal map), salvos em Assets/Materials.
+/// Oblivion - OblivionMazeBuilder v3 (script de EDITOR)
+/// Gera o labirinto de terror completo (13 x 11 células de 4 m):
+///  - Paredes altas (5,5 m) feitas como UMA malha só, com apenas as faces
+///    visíveis. Não existem mais blocos empilhados/grudados, então acabou o
+///    "pisca-pisca" de textura (z-fighting) e não há interior oco para a câmera ver.
+///  - Textura das paredes alinhada ao mundo: não estica e continua de um bloco
+///    para o outro.
+///  - Neblina escura, luz ambiente quase nula, velas tremeluzentes, marcas de
+///    arranhões e manchas nos becos, poeira no ar e névoa rasteira.
+///  - Uma aparição que surge no fim dos corredores e some quando é encarada.
+///  - A saída vira uma passagem de pedra com porta entreaberta e luz pálida.
+///  - Minimapa circular que segue o jogador.
+///  - Corrige a câmera (volta para os olhos do jogador + anti-clipping).
 ///
-/// COMO USAR: coloque em Assets/Editor/ e rode  Oblivion > Gerar Labirinto
+/// COMO USAR:  Oblivion > Gerar Labirinto
 /// (a cena precisa já ter sido montada por "Montar Cena Completa").
-/// Pode rodar de novo: ele apaga o labirinto anterior e gera outro.
-/// Menu extra:  Oblivion > Regenerar Texturas Sujas  (refaz só as texturas).
+/// Pode rodar de novo quantas vezes quiser: ele apaga o labirinto anterior.
 ///
 /// MAPA (visto de cima; o início S fica embaixo e o jogador olha para "cima"):
-///   #############
-///   #......X#**E#      # parede     * caminho certo
-///   #.#######*###      S início     E saída
+///   ###########E#      E saída (porta na parede do fundo)
+///   #......X#**.#      # parede     * caminho certo
+///   #.#######*###      S início
 ///   #......X#*#X#      X gatilho de caminho errado (perde sanidade)
 ///   #.#.#####*#.#
 ///   #.#.#*****.X#
@@ -32,16 +43,27 @@ using UnityEngine;
 public static class OblivionMazeBuilder
 {
     // ── Ajustes rápidos ──────────────────────────────────────────────────
-    const float Cell = 4f;       // largura do corredor (metros). Era 3.
-    const float WallH = 3.5f;    // altura das paredes
-    const float TrapDrain = 8f;  // sanidade perdida por gatilho
-    const int WallVariants = 3;  // quantas texturas diferentes de parede
-    const int TexSize = 512;     // resolução das texturas geradas
+    const float Cell = 4f;          // largura do corredor (metros)
+    const float WallH = 5.5f;       // altura das paredes (era 3.5 + blocos duplicados)
+    static readonly bool BuildCeiling = false; // false = céu negro (some na neblina)
+    const float TrapDrain = 5f;     // sanidade perdida por gatilho
+    const int WallVariants = 3;
+    const int TexSize = 512;
+
+    // Atmosfera
+    static readonly Color FogColor = new Color(0.012f, 0.013f, 0.017f);
+    const float FogDensity = 0.075f;                 // ~15 m de visibilidade
+    static readonly Color AmbientColor = new Color(0.045f, 0.045f, 0.055f);
+    static readonly Color ExitColor = new Color(0.75f, 0.85f, 1f);
 
     const int Rows = 11;
     const int Cols = 13;
     const int CenterCol = 6;
+    const int StartR = 9, StartC = 5;
+    const int ExitRoomR = 1, ExitC = 11;   // sala da saída; a porta fica na parede norte dela
     const string MatFolder = "Assets/Materials";
+    const string GenFolder = "Assets/Generated";
+    const string ScenePath = "Assets/FPS_Prototype.unity";
 
     // Grade de SALAS 5 x 6 (linha, coluna): cada linha liga duas salas por uma passagem.
     // Sala (i,j) vira a célula (2i+1, 2j+1); a passagem fica na célula do meio.
@@ -63,72 +85,341 @@ public static class OblivionMazeBuilder
         {4,1},{0,3},{3,1},{1,3},{1,5},{4,3},{3,3},{2,5}
     };
 
+    // Direções: 0 = norte (linha-1, +Z), 1 = sul (+1, -Z), 2 = oeste (-X), 3 = leste (+X)
+    static readonly int[] DR = { -1, 1, 0, 0 };
+    static readonly int[] DC = { 0, 0, -1, 1 };
+    static readonly Vector3[] DV = { Vector3.forward, Vector3.back, Vector3.left, Vector3.right };
+
+    class Mats
+    {
+        public Material[] wall;
+        public Material floor, frame, wood, iron, glow, wax, flame, body, eyes, scratches, stain;
+    }
+
     // ═════════════════════════════════════════════════════════════════════
     [MenuItem("Oblivion/Gerar Labirinto")]
-    public static void Build()
+    public static void BuildMenu()
     {
+        string report;
+        Build(out report);
+        EditorUtility.DisplayDialog("Oblivion", report, "OK");
+    }
+
+    /// <summary>Para rodar sem abrir o editor:  Unity -batchmode -executeMethod OblivionMazeBuilder.BuildFromCommandLine</summary>
+    public static void BuildFromCommandLine()
+    {
+        EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+        string report;
+        bool ok = Build(out report);
+        Debug.Log("[OblivionMazeBuilder]\n" + report);
+        EditorApplication.Exit(ok ? 0 : 1);
+    }
+
+    [MenuItem("Oblivion/Regenerar Texturas Sujas")]
+    public static void RegenerateTextures()
+    {
+        GetWallMaterials(true);
+        GetFloorMaterial(true);
+        Debug.Log("[Oblivion] Texturas sujas regeneradas em " + MatFolder);
+    }
+
+    static bool Build(out string report)
+    {
+        var sb = new StringBuilder();
         var player = GameObject.Find("Player");
         if (player == null)
         {
-            EditorUtility.DisplayDialog("Oblivion",
-                "Não achei o Player. Rode primeiro: Oblivion > Montar Cena Completa.", "OK");
-            return;
+            report = "Não achei o Player. Rode primeiro: Oblivion > Montar Cena Completa.";
+            return false;
         }
 
-        // Limpa o corredor de teste e labirintos anteriores
+        // Limpa versões anteriores
         DestroyIfExists("Greybox");
         DestroyIfExists("Maze");
+        DestroyIfExists("MazeExit");
+        DestroyIfExists("Apparition");
+        DestroyIfExists("Ambience");
+        EnsureFolder(GenFolder);
 
-        Material[] wallMats = GetWallMaterials(false);
-        Material floorMat = GetFloorMaterial(false);
-
+        var rng = new System.Random(7);
+        char[,] map = BuildMap();
+        Mats mats = BuildMaterials();
         var root = new GameObject("Maze").transform;
 
-        // Mapa de células abertas
-        bool[,] open = new bool[Rows, Cols];
+        BuildWallsAndFloor(map, mats, root);
+        sb.AppendLine("• Paredes de " + WallH + " m numa malha única (sem blocos empilhados)");
+
+        MazeExit exit = BuildDoorway(mats, root);
+        sb.AppendLine("• Saída: passagem de pedra com porta entreaberta e luz pálida");
+
+        BuildTraps(root);
+        BuildProps(map, mats, root, rng, sb);
+        SetupAtmosphere(player, sb);
+        FixCamera(player, sb);
+
+        new GameObject("Ambience").AddComponent<ProceduralAmbience>();
+        sb.AppendLine("• Som ambiente procedural (drone, goteiras, rangidos, sussurros, coração)");
+
+        BuildApparition(map, mats, sb);
+        BuildHudExtras(player, map, exit, sb);
+
+        // Player no início (sala 4,2 -> célula 9,5), olhando para +Z (passagem aberta)
+        player.transform.position = CellPos(StartR, StartC) + new Vector3(0f, 0.1f, 0f);
+        player.transform.rotation = Quaternion.identity;
+
+        var scene = EditorSceneManager.GetActiveScene();
+        EditorSceneManager.MarkSceneDirty(scene);
+        EditorSceneManager.SaveScene(scene);
+        AssetDatabase.SaveAssets();
+
+        Selection.activeGameObject = root.gameObject;
+        sb.AppendLine();
+        sb.AppendLine("Cena salva! Aperte Play e clique em INICIAR.");
+        report = sb.ToString();
+        return true;
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  Mapa
+    // ═════════════════════════════════════════════════════════════════════
+    static char[,] BuildMap()
+    {
+        var m = new char[Rows, Cols];
+        for (int r = 0; r < Rows; r++)
+            for (int c = 0; c < Cols; c++)
+                m[r, c] = '#';
         for (int i = 0; i < 5; i++)
             for (int j = 0; j < 6; j++)
-                open[2 * i + 1, 2 * j + 1] = true;
+                m[2 * i + 1, 2 * j + 1] = '.';
         for (int e = 0; e < Edges.GetLength(0); e++)
-            open[Edges[e, 0] + Edges[e, 2] + 1, Edges[e, 1] + Edges[e, 3] + 1] = true;
+            m[Edges[e, 0] + Edges[e, 2] + 1, Edges[e, 1] + Edges[e, 3] + 1] = '.';
+        m[ExitRoomR - 1, ExitC] = 'E'; // nicho atrás da porta
+        return m;
+    }
 
-        // Paredes: um cubo por célula (a textura fica com escala uniforme).
-        // Células de parede que não encostam em nenhum espaço aberto são puladas.
-        var rng = new System.Random(7);
+    static bool IsOpen(char[,] m, int r, int c)
+    {
+        return r >= 0 && r < Rows && c >= 0 && c < Cols && m[r, c] != '#';
+    }
+
+    static int OpenNeighbors(char[,] m, int r, int c)
+    {
+        int n = 0;
+        for (int d = 0; d < 4; d++) if (IsOpen(m, r + DR[d], c + DC[d])) n++;
+        return n;
+    }
+
+    static Vector3 CellPos(int r, int c)
+    {
+        return new Vector3((c - CenterCol) * Cell, 0f, (Rows - 1 - r) * Cell);
+    }
+
+    static int Variant(int r, int c)
+    {
+        int h = (r * 73856093) ^ (c * 19349663);
+        return (h & 0x7fffffff) % WallVariants;
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  Geometria
+    // ═════════════════════════════════════════════════════════════════════
+    class MeshBuilder
+    {
+        readonly List<Vector3> verts = new List<Vector3>();
+        readonly List<Vector2> uvs = new List<Vector2>();
+        readonly List<int>[] tris;
+
+        public MeshBuilder(int subMeshes)
+        {
+            tris = new List<int>[subMeshes];
+            for (int i = 0; i < subMeshes; i++) tris[i] = new List<int>();
+        }
+
+        /// <summary>
+        /// Quadrado virado para "normal". UV em metros do mundo (u ao longo da face,
+        /// v na direção upDir dividido por vScale), então a textura nunca estica.
+        /// </summary>
+        public void Face(int sub, Vector3 center, Vector3 normal, Vector3 upDir, float w, float h, float vScale)
+        {
+            Vector3 right = Vector3.Cross(upDir, -normal).normalized;
+            Vector3 p0 = center - right * (w / 2f) - upDir * (h / 2f);
+            Vector3 p1 = p0 + upDir * h;
+            Vector3 p2 = p1 + right * w;
+            Vector3 p3 = p0 + right * w;
+
+            int i = verts.Count;
+            foreach (var p in new[] { p0, p1, p2, p3 })
+            {
+                verts.Add(p);
+                uvs.Add(new Vector2(Vector3.Dot(p, right) / Cell, Vector3.Dot(p, upDir) / vScale));
+            }
+            tris[sub].AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
+        }
+
+        public void Box(int sub, Vector3 center, Vector3 size)
+        {
+            Vector3 hx = Vector3.right * size.x / 2f, hy = Vector3.up * size.y / 2f, hz = Vector3.forward * size.z / 2f;
+            Face(sub, center + hx, Vector3.right,   Vector3.up, size.z, size.y, WallH);
+            Face(sub, center - hx, Vector3.left,    Vector3.up, size.z, size.y, WallH);
+            Face(sub, center + hz, Vector3.forward, Vector3.up, size.x, size.y, WallH);
+            Face(sub, center - hz, Vector3.back,    Vector3.up, size.x, size.y, WallH);
+            Face(sub, center + hy, Vector3.up,      Vector3.forward, size.x, size.z, Cell);
+            Face(sub, center - hy, Vector3.down,    Vector3.forward, size.x, size.z, Cell);
+        }
+
+        public Mesh ToMesh(string name)
+        {
+            var mesh = new Mesh { name = name };
+            if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.subMeshCount = tris.Length;
+            for (int i = 0; i < tris.Length; i++) mesh.SetTriangles(tris[i], i);
+            mesh.RecalculateNormals();
+            mesh.RecalculateTangents(); // necessário para o normal map
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+    }
+
+    static void BuildWallsAndFloor(char[,] map, Mats mats, Transform root)
+    {
+        var walls = new MeshBuilder(WallVariants);
+        var floor = new MeshBuilder(1);
+
         for (int r = 0; r < Rows; r++)
         {
             for (int c = 0; c < Cols; c++)
             {
-                if (open[r, c] || !TouchesOpen(open, r, c)) continue;
+                if (!IsOpen(map, r, c)) continue;
+                Vector3 cc = CellPos(r, c);
 
-                var wall = MakeCube("Wall_r" + r + "_c" + c, root,
-                    new Vector3((c - CenterCol) * Cell, WallH / 2f, (Rows - 1 - r) * Cell),
-                    new Vector3(Cell, WallH, Cell));
-                wall.GetComponent<Renderer>().sharedMaterial = wallMats[rng.Next(wallMats.Length)];
-                wall.transform.rotation = Quaternion.Euler(0f, 90f * rng.Next(4), 0f);
+                floor.Face(0, cc, Vector3.up, Vector3.forward, Cell, Cell, Cell);
+                if (BuildCeiling)
+                    floor.Face(0, cc + Vector3.up * WallH, Vector3.down, Vector3.forward, Cell, Cell, Cell);
+
+                for (int d = 0; d < 4; d++)
+                {
+                    int nr = r + DR[d], nc = c + DC[d];
+                    if (IsOpen(map, nr, nc)) continue;
+                    if (r == ExitRoomR && c == ExitC && d == 0) continue; // vão da porta
+
+                    Vector3 fc = cc + DV[d] * (Cell / 2f) + Vector3.up * (WallH / 2f);
+                    walls.Face(Variant(nr, nc), fc, -DV[d], Vector3.up, Cell, WallH, WallH);
+                }
             }
         }
 
-        // Chão e teto (planos com uma repetição da textura por célula)
-        float midZ = (Rows - 1) / 2f * Cell;
-        Vector3 planeScale = new Vector3(Cols * Cell / 10f, 1f, Rows * Cell / 10f);
+        MakeMeshObject("Walls", root, SaveMesh(walls.ToMesh("Maze_Walls"), "Maze_Walls"), mats.wall, true);
+        MakeMeshObject("Floor", root, SaveMesh(floor.ToMesh("Maze_Floor"), "Maze_Floor"), new[] { mats.floor }, true);
+    }
 
-        var floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
-        floor.name = "Floor";
-        floor.transform.SetParent(root);
-        floor.transform.position = new Vector3(0f, 0f, midZ);
-        floor.transform.localScale = planeScale;
-        floor.GetComponent<Renderer>().sharedMaterial = floorMat;
+    static GameObject MakeMeshObject(string name, Transform parent, Mesh mesh, Material[] materials, bool collider)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        go.AddComponent<MeshRenderer>().sharedMaterials = materials;
+        if (collider) go.AddComponent<MeshCollider>().sharedMesh = mesh;
+        GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.BatchingStatic);
+        return go;
+    }
 
-        var ceiling = GameObject.CreatePrimitive(PrimitiveType.Plane);
-        ceiling.name = "Ceiling";
-        ceiling.transform.SetParent(root);
-        ceiling.transform.position = new Vector3(0f, WallH, midZ);
-        ceiling.transform.rotation = Quaternion.Euler(180f, 0f, 0f); // vira para baixo
-        ceiling.transform.localScale = planeScale;
-        ceiling.GetComponent<Renderer>().sharedMaterial = floorMat;
+    static Mesh SaveMesh(Mesh mesh, string fileName)
+    {
+        string path = GenFolder + "/" + fileName + ".asset";
+        if (AssetDatabase.LoadAssetAtPath<Mesh>(path) != null) AssetDatabase.DeleteAsset(path);
+        AssetDatabase.CreateAsset(mesh, path);
+        return mesh;
+    }
 
-        // Gatilhos de caminho errado
+    // ═════════════════════════════════════════════════════════════════════
+    //  Saída: passagem de pedra + porta entreaberta + luz do outro lado
+    // ═════════════════════════════════════════════════════════════════════
+    static MazeExit BuildDoorway(Mats mats, Transform root)
+    {
+        Vector3 room = CellPos(ExitRoomR, ExitC);
+        Vector3 alcove = CellPos(ExitRoomR - 1, ExitC);
+        float zb = room.z + Cell / 2f;          // linha da parede norte da sala
+        float x0 = room.x - Cell / 2f, x1 = room.x + Cell / 2f;
+        const float doorW = 2.2f, doorH = 3f, depth = 0.5f;
+        float dl = room.x - doorW / 2f, dr = room.x + doorW / 2f;
+        float zc = zb + depth / 2f;
+
+        var mb = new MeshBuilder(2);
+        // Parede com o vão da porta
+        mb.Box(0, new Vector3((x0 + dl) / 2f, WallH / 2f, zc), new Vector3(dl - x0, WallH, depth));
+        mb.Box(0, new Vector3((dr + x1) / 2f, WallH / 2f, zc), new Vector3(x1 - dr, WallH, depth));
+        mb.Box(0, new Vector3(room.x, (doorH + WallH) / 2f, zc), new Vector3(doorW, WallH - doorH, depth));
+        // Batente de pedra (colunas, verga, pedra-chave e soleira)
+        mb.Box(1, new Vector3(dl - 0.2f, 1.65f, zb - 0.15f), new Vector3(0.4f, 3.3f, 0.3f));
+        mb.Box(1, new Vector3(dr + 0.2f, 1.65f, zb - 0.15f), new Vector3(0.4f, 3.3f, 0.3f));
+        mb.Box(1, new Vector3(room.x, doorH + 0.25f, zb - 0.15f), new Vector3(doorW + 1.2f, 0.5f, 0.4f));
+        mb.Box(1, new Vector3(room.x, doorH + 0.65f, zb - 0.17f), new Vector3(0.5f, 0.35f, 0.45f));
+        mb.Box(1, new Vector3(room.x, 0.04f, zc), new Vector3(doorW, 0.08f, depth + 0.4f));
+        MakeMeshObject("Doorway", root, SaveMesh(mb.ToMesh("Maze_Doorway"), "Maze_Doorway"),
+            new[] { mats.wall[0], mats.frame }, true);
+
+        // Porta velha, presa na dobradiça da direita, aberta para dentro
+        var pivot = new GameObject("DoorPivot").transform;
+        pivot.SetParent(root, false);
+        pivot.position = new Vector3(dr, 0f, zc);
+        var dm = new MeshBuilder(2);
+        dm.Box(0, new Vector3(-doorW / 2f, doorH / 2f, 0f), new Vector3(doorW - 0.05f, doorH - 0.05f, 0.1f));
+        dm.Box(1, new Vector3(-doorW / 2f, 0.6f, 0f), new Vector3(doorW - 0.02f, 0.08f, 0.13f));
+        dm.Box(1, new Vector3(-doorW / 2f, doorH - 0.6f, 0f), new Vector3(doorW - 0.02f, 0.08f, 0.13f));
+        dm.Box(1, new Vector3(-doorW + 0.25f, 1.4f, -0.08f), new Vector3(0.06f, 0.2f, 0.06f)); // puxador
+        var door = MakeMeshObject("Door", pivot, SaveMesh(dm.ToMesh("Maze_Door"), "Maze_Door"),
+            new[] { mats.wood, mats.iron }, false);
+        GameObjectUtility.SetStaticEditorFlags(door, 0);
+        var dcol = door.AddComponent<BoxCollider>();
+        dcol.center = new Vector3(-doorW / 2f, doorH / 2f, 0f);
+        dcol.size = new Vector3(doorW, doorH, 0.12f);
+        pivot.localRotation = Quaternion.Euler(0f, 70f, 0f);
+
+        // "Luz do outro lado": painel brilhante no fundo do nicho
+        var glow = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        glow.name = "ExitGlow";
+        Object.DestroyImmediate(glow.GetComponent<Collider>());
+        glow.transform.SetParent(root, false);
+        glow.transform.position = new Vector3(alcove.x, WallH / 2f, alcove.z + Cell / 2f - 0.03f);
+        glow.transform.localScale = new Vector3(Cell - 0.1f, WallH, 1f);
+        glow.GetComponent<Renderer>().sharedMaterial = mats.glow;
+
+        // Trigger da vitória (dentro do nicho, depois da porta)
+        var exitGO = new GameObject("MazeExit");
+        exitGO.transform.position = new Vector3(alcove.x, 1.5f, alcove.z + 0.4f);
+        var box = exitGO.AddComponent<BoxCollider>();
+        box.isTrigger = true;
+        box.size = new Vector3(Cell - 0.4f, 3f, Cell - 1.2f);
+        var exit = exitGO.AddComponent<MazeExit>();
+
+        var lightGO = new GameObject("ExitLight");
+        lightGO.transform.SetParent(exitGO.transform, false);
+        lightGO.transform.position = new Vector3(alcove.x, 2.4f, alcove.z + 0.6f);
+        var l = lightGO.AddComponent<Light>();
+        l.type = LightType.Point;
+        l.color = ExitColor;
+        l.intensity = 2.2f;
+        l.range = 13f;
+        l.shadows = LightShadows.Soft;
+        l.shadowStrength = 0.9f;
+
+        MakeParticles("ExitDust", exitGO.transform, new Vector3(0f, 0.3f, -0.4f), new Vector3(3.5f, 3.5f, 3f),
+            18f, new Vector2(5f, 8f), new Vector2(0.015f, 0.04f), new Color(0.85f, 0.9f, 1f, 0.7f), 0.05f, 200, 0.08f);
+
+        Set(exit, "exitLight", l);
+        Set(exit, "exitColor", ExitColor);
+        Set(exit, "glowRenderers", new Renderer[] { glow.GetComponent<Renderer>() });
+        Set(exit, "door", pivot);
+        return exit;
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  Gatilhos, adereços e aparição
+    // ═════════════════════════════════════════════════════════════════════
+    static void BuildTraps(Transform root)
+    {
         for (int t = 0; t < Traps.GetLength(0); t++)
         {
             int ri = Traps[t, 0], ci = Traps[t, 1];
@@ -141,100 +432,365 @@ public static class OblivionMazeBuilder
             var trig = go.AddComponent<WrongPathTrigger>();
             Set(trig, "sanityDrainAmount", TrapDrain);
         }
-
-        // Player no início (sala 4,2 -> célula 9,5), olhando para +Z (passagem aberta)
-        player.transform.position = CellPos(9, 5) + new Vector3(0f, 0.1f, 0f);
-        player.transform.rotation = Quaternion.identity;
-
-        // Saída na sala (0,5) -> célula (1,11)
-        PlaceExit(CellPos(1, 11) + new Vector3(0f, 1.4f, 0f));
-
-        var scene = EditorSceneManager.GetActiveScene();
-        EditorSceneManager.MarkSceneDirty(scene);
-        EditorSceneManager.SaveScene(scene);
-
-        Selection.activeGameObject = root.gameObject;
-        EditorUtility.DisplayDialog("Oblivion",
-            "Labirinto gerado e cena salva!\n\n" +
-            "Aperte Play e clique em INICIAR.\n" +
-            "As caixas laranja na aba Scene são os gatilhos de caminho errado.", "OK");
     }
 
-    [MenuItem("Oblivion/Regenerar Texturas Sujas")]
-    public static void RegenerateTextures()
+    static void BuildProps(char[,] map, Mats mats, Transform root, System.Random rng, StringBuilder sb)
     {
-        GetWallMaterials(true);
-        GetFloorMaterial(true);
-        Debug.Log("[Oblivion] Texturas sujas regeneradas em " + MatFolder);
-    }
+        var props = new GameObject("Props").transform;
+        props.SetParent(root, false);
 
-    // ═════════════════════════════════════════════════════════════════════
-    //  Labirinto - helpers
-    // ═════════════════════════════════════════════════════════════════════
-    static Vector3 CellPos(int r, int c)
-    {
-        return new Vector3((c - CenterCol) * Cell, 0f, (Rows - 1 - r) * Cell);
-    }
-
-    static bool TouchesOpen(bool[,] open, int r, int c)
-    {
-        for (int dr = -1; dr <= 1; dr++)
-        {
-            for (int dc = -1; dc <= 1; dc++)
+        var deadEnds = new List<Vector2Int>();
+        var junctions = new List<Vector2Int>();
+        for (int r = 0; r < Rows; r++)
+            for (int c = 0; c < Cols; c++)
             {
-                int rr = r + dr, cc = c + dc;
-                if (rr >= 0 && rr < Rows && cc >= 0 && cc < Cols && open[rr, cc]) return true;
+                if (map[r, c] != '.' || (r == StartR && c == StartC)) continue;
+                int n = OpenNeighbors(map, r, c);
+                if (n == 1) deadEnds.Add(new Vector2Int(r, c));
+                else if (n >= 3) junctions.Add(new Vector2Int(r, c));
+            }
+
+        // ── Marcas nos becos: arranhões (alguém contou os dias) e manchas ──
+        int decals = 0;
+        foreach (var de in deadEnds)
+        {
+            int open = -1;
+            for (int d = 0; d < 4; d++) if (IsOpen(map, de.x + DR[d], de.y + DC[d])) open = d;
+            int wallDir = open ^ 1; // parede de frente para quem chega
+            bool scratch = decals % 2 == 0;
+            AddDecal(props, de.x, de.y, wallDir, scratch ? mats.scratches : mats.stain,
+                scratch ? 1.5f : 1.25f, scratch ? 1.4f : 2.1f);
+            decals++;
+        }
+        // Alguns arranhões soltos pelos corredores (nunca na mesma face de outro decalque)
+        var usedFaces = new HashSet<int>();
+        for (int k = 0, tries = 0; k < 5 && tries < 200; tries++)
+        {
+            int r = 1 + rng.Next(Rows - 2), c = 1 + rng.Next(Cols - 2);
+            if (map[r, c] != '.' || OpenNeighbors(map, r, c) == 1) continue;
+            for (int d = 0; d < 4; d++)
+            {
+                int key = (r * Cols + c) * 4 + d;
+                if (IsOpen(map, r + DR[d], c + DC[d]) || usedFaces.Contains(key)) continue;
+                usedFaces.Add(key);
+                AddDecal(props, r, c, d, mats.scratches, 0.9f + (float)rng.NextDouble(), 0.9f);
+                decals++;
+                k++;
+                break;
             }
         }
-        return false;
-    }
 
-    static GameObject MakeCube(string name, Transform parent, Vector3 pos, Vector3 scale)
-    {
-        var c = GameObject.CreatePrimitive(PrimitiveType.Cube);
-        c.name = name;
-        c.transform.SetParent(parent);
-        c.transform.position = pos;
-        c.transform.localScale = scale;
-        return c;
-    }
-
-    static void PlaceExit(Vector3 pos)
-    {
-        var exit = GameObject.Find("MazeExit");
-        if (exit == null)
+        // ── Velas nas paredes: uma (quase apagando) no início e o resto nas bifurcações ──
+        int candles = 0;
+        AddCandle(props, map, StartR, StartC, mats, rng, true);
+        candles++;
+        Shuffle(junctions, rng);
+        foreach (var j in junctions)
         {
-            exit = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            exit.name = "MazeExit";
-            var me = exit.AddComponent<MazeExit>();
-
-            var lg = new GameObject("ExitLight");
-            lg.transform.SetParent(exit.transform, false);
-            var l = lg.AddComponent<Light>();
-            l.type = LightType.Point;
-            l.intensity = 2f;
-            l.color = new Color(0.25f, 1f, 0.55f);
-
-            Set(me, "exitLight", l);
-            Set(me, "exitRenderers", new Renderer[] { exit.GetComponent<Renderer>() });
+            if (candles >= 8) break;
+            AddCandle(props, map, j.x, j.y, mats, rng, rng.NextDouble() < 0.3);
+            candles++;
         }
 
-        exit.transform.position = pos;
-        exit.transform.rotation = Quaternion.identity;
-        exit.transform.localScale = new Vector3(Cell * 0.6f, 2.8f, Cell * 0.6f);
-
-        var light = exit.GetComponentInChildren<Light>();
-        if (light != null)
-        {
-            light.transform.localPosition = Vector3.zero;
-            light.range = 9f;
-        }
+        sb.AppendLine("• " + candles + " velas tremeluzentes e " + decals + " marcas nas paredes");
     }
 
+    static void AddDecal(Transform parent, int r, int c, int wallDir, Material mat, float y, float size)
+    {
+        var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        q.name = "Decal_" + mat.name;
+        Object.DestroyImmediate(q.GetComponent<Collider>());
+        q.transform.SetParent(parent, false);
+        q.transform.position = CellPos(r, c) + DV[wallDir] * (Cell / 2f - 0.02f) + Vector3.up * y;
+        q.transform.rotation = Quaternion.LookRotation(DV[wallDir]); // a face visível olha para o corredor
+        q.transform.localScale = new Vector3(size, size, 1f);
+        var rend = q.GetComponent<Renderer>();
+        rend.sharedMaterial = mat;
+        rend.shadowCastingMode = ShadowCastingMode.Off;
+    }
+
+    static void AddCandle(Transform parent, char[,] map, int r, int c, Mats mats, System.Random rng, bool dying)
+    {
+        var walls = new List<int>();
+        for (int d = 0; d < 4; d++) if (!IsOpen(map, r + DR[d], c + DC[d])) walls.Add(d);
+        if (walls.Count == 0) return;
+        int w = walls[rng.Next(walls.Count)];
+
+        var holder = new GameObject("Candle_" + r + "_" + c).transform;
+        holder.SetParent(parent, false);
+        holder.position = CellPos(r, c) + DV[w] * (Cell / 2f) + Vector3.up * 2f;
+        holder.rotation = Quaternion.LookRotation(-DV[w]); // +Z aponta para o corredor
+
+        Prim(PrimitiveType.Cube, "Bracket", holder, new Vector3(0f, 0f, 0.15f), new Vector3(0.08f, 0.06f, 0.3f), mats.iron);
+        Prim(PrimitiveType.Cube, "Plate", holder, new Vector3(0f, 0.03f, 0.3f), new Vector3(0.2f, 0.025f, 0.2f), mats.iron);
+        Prim(PrimitiveType.Cylinder, "Wax", holder, new Vector3(0f, 0.15f, 0.3f), new Vector3(0.07f, 0.11f, 0.07f), mats.wax);
+        var flame = Prim(PrimitiveType.Sphere, "Flame", holder, new Vector3(0f, 0.31f, 0.3f), new Vector3(0.04f, 0.08f, 0.04f), mats.flame);
+        flame.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+
+        var lgo = new GameObject("CandleLight");
+        lgo.transform.SetParent(holder, false);
+        lgo.transform.localPosition = new Vector3(0f, 0.38f, 0.45f);
+        var l = lgo.AddComponent<Light>();
+        l.type = LightType.Point;
+        l.color = new Color(1f, 0.55f, 0.25f);
+        l.intensity = dying ? 0.8f : 1.15f;
+        l.range = 5.5f;
+        l.shadows = LightShadows.None;
+        var fl = lgo.AddComponent<FlickerLight>();
+        Set(fl, "flameRenderer", flame.transform);
+        Set(fl, "dropoutsPerSecond", dying ? 0.7f : 0.12f);
+        Set(fl, "flickerAmount", dying ? 0.45f : 0.25f);
+    }
+
+    static GameObject Prim(PrimitiveType type, string name, Transform parent, Vector3 localPos, Vector3 scale, Material mat)
+    {
+        var go = GameObject.CreatePrimitive(type);
+        go.name = name;
+        Object.DestroyImmediate(go.GetComponent<Collider>());
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        go.transform.localScale = scale;
+        go.GetComponent<Renderer>().sharedMaterial = mat;
+        return go;
+    }
+
+    static void BuildApparition(char[,] map, Mats mats, StringBuilder sb)
+    {
+        var spots = new List<Vector3>();
+        for (int r = 0; r < Rows; r++)
+            for (int c = 0; c < Cols; c++)
+            {
+                if (map[r, c] != '.' || OpenNeighbors(map, r, c) != 1) continue;
+                if (Mathf.Abs(r - StartR) + Mathf.Abs(c - StartC) < 4) continue;
+                spots.Add(CellPos(r, c));
+            }
+
+        var root = new GameObject("Apparition");
+        var t = root.transform;
+        Prim(PrimitiveType.Capsule, "Body", t, new Vector3(0f, 1.05f, 0f), new Vector3(0.42f, 1.05f, 0.3f), mats.body);
+        Prim(PrimitiveType.Sphere, "Head", t, new Vector3(0f, 2.2f, 0.02f), new Vector3(0.28f, 0.36f, 0.3f), mats.body);
+        Prim(PrimitiveType.Capsule, "ArmL", t, new Vector3(-0.27f, 1.2f, 0f), new Vector3(0.09f, 0.6f, 0.09f), mats.body);
+        Prim(PrimitiveType.Capsule, "ArmR", t, new Vector3(0.27f, 1.2f, 0f), new Vector3(0.09f, 0.6f, 0.09f), mats.body);
+        Prim(PrimitiveType.Sphere, "EyeL", t, new Vector3(-0.06f, 2.24f, 0.14f), Vector3.one * 0.035f, mats.eyes);
+        Prim(PrimitiveType.Sphere, "EyeR", t, new Vector3(0.06f, 2.24f, 0.14f), Vector3.one * 0.035f, mats.eyes);
+
+        var app = root.AddComponent<Apparition>();
+        app.SetSpots(spots.ToArray());
+        EditorUtility.SetDirty(app);
+        sb.AppendLine("• Aparição: " + spots.Count + " pontos possíveis nos becos");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  Atmosfera, câmera e HUD
+    // ═════════════════════════════════════════════════════════════════════
+    static void SetupAtmosphere(GameObject player, StringBuilder sb)
+    {
+        RenderSettings.fog = true;
+        RenderSettings.fogMode = FogMode.ExponentialSquared;
+        RenderSettings.fogColor = FogColor;
+        RenderSettings.fogDensity = FogDensity;
+        RenderSettings.ambientMode = AmbientMode.Flat;
+        RenderSettings.ambientLight = AmbientColor;
+        RenderSettings.reflectionIntensity = 0.2f;
+
+        var glow = player.transform.Find("PlayerGlow");
+        if (glow != null)
+        {
+            var gl = glow.GetComponent<Light>();
+            if (gl != null)
+            {
+                gl.intensity = 0.45f;
+                gl.range = 6f;
+                EditorUtility.SetDirty(gl);
+            }
+        }
+
+        var oldMist = player.transform.Find("GroundMist");
+        if (oldMist != null) Object.DestroyImmediate(oldMist.gameObject);
+        MakeParticles("GroundMist", player.transform, new Vector3(0f, 0.25f, 0f), new Vector3(18f, 0.4f, 18f),
+            7f, new Vector2(8f, 12f), new Vector2(2.5f, 4.5f), new Color(0.45f, 0.47f, 0.5f, 0.07f), 0.15f, 120, 0.1f);
+
+        sb.AppendLine("• Neblina escura (~15 m de visão), luz ambiente quase nula, névoa rasteira");
+    }
+
+    static void FixCamera(GameObject player, StringBuilder sb)
+    {
+        var cam = player.GetComponentInChildren<Camera>();
+        if (cam == null)
+        {
+            sb.AppendLine("• Câmera não encontrada (pulado)");
+            return;
+        }
+
+        // A câmera estava em (0.6, 2.2, -1.3): atrás e fora da cápsula do jogador,
+        // por isso entrava nas paredes. Volta para os olhos, no eixo do corpo.
+        cam.transform.localPosition = new Vector3(0f, 1.6f, 0f);
+        cam.nearClipPlane = 0.05f;
+        cam.farClipPlane = 80f;
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = FogColor;
+        EditorUtility.SetDirty(cam);
+        EditorUtility.SetDirty(cam.transform);
+
+        var fx = cam.GetComponent<CameraEffects>();
+        if (fx == null) fx = cam.gameObject.AddComponent<CameraEffects>();
+        Set(fx, "preventClipping", true);
+
+        var oldDust = cam.transform.Find("DustMotes");
+        if (oldDust != null) Object.DestroyImmediate(oldDust.gameObject);
+        MakeParticles("DustMotes", cam.transform, new Vector3(0f, 0f, 2.5f), new Vector3(6f, 3f, 5f),
+            30f, new Vector2(6f, 10f), new Vector2(0.01f, 0.025f), new Color(0.8f, 0.78f, 0.7f, 0.45f), 0.02f, 300, 0.05f);
+
+        sb.AppendLine("• Câmera nos olhos do jogador + anti-clipping (não entra mais nas paredes)");
+    }
+
+    static void BuildHudExtras(GameObject player, char[,] map, MazeExit exit, StringBuilder sb)
+    {
+        var canvasGO = GameObject.Find("GameCanvas");
+        if (canvasGO == null)
+        {
+            sb.AppendLine("• GameCanvas não encontrado: minimapa e clarão da saída pulados");
+            return;
+        }
+        Transform cv = canvasGO.transform;
+
+        foreach (var n in new[] { "MiniMap", "ExitFade" })
+        {
+            var old = cv.Find(n);
+            if (old != null) Object.DestroyImmediate(old.gameObject);
+        }
+
+        // Ordem de desenho: minimapa e clarão ficam ABAIXO do menu e do painel de vitória
+        var menu = cv.Find("MainMenuPanel");
+        var win = cv.Find("WinPanel");
+        int insertAt = cv.childCount;
+        if (menu != null) insertAt = Mathf.Min(insertAt, menu.GetSiblingIndex());
+        if (win != null) insertAt = Mathf.Min(insertAt, win.GetSiblingIndex());
+
+        // Minimapa
+        var mmRT = NewStretchedUI("MiniMap", cv);
+        mmRT.SetSiblingIndex(insertAt);
+        var mm = mmRT.gameObject.AddComponent<MiniMap>();
+        var rows = new string[Rows];
+        for (int r = 0; r < Rows; r++)
+        {
+            var chars = new char[Cols];
+            for (int c = 0; c < Cols; c++) chars[c] = map[r, c];
+            rows[r] = new string(chars);
+        }
+        mm.SetMazeData(rows, Cell, CenterCol, player.transform);
+        EditorUtility.SetDirty(mm);
+
+        // Clarão branco ao atravessar a porta
+        var fadeRT = NewStretchedUI("ExitFade", cv);
+        fadeRT.SetSiblingIndex(insertAt + 1);
+        var fade = fadeRT.gameObject.AddComponent<Image>();
+        fade.color = new Color(1f, 1f, 1f, 0f);
+        fade.raycastTarget = false;
+        if (exit != null) Set(exit, "fadeImage", fade);
+
+        // Painel de vitória mais sombrio
+        if (win != null)
+        {
+            var img = win.GetComponent<Image>();
+            if (img != null) { img.color = new Color(0f, 0f, 0f, 0.96f); EditorUtility.SetDirty(img); }
+            var titleT = win.Find("WinTitle");
+            var title = titleT != null ? titleT.GetComponent<Text>() : null;
+            if (title != null)
+            {
+                title.supportRichText = true;
+                title.text = "VOCÊ ESCAPOU\n<size=34><i>...mas o labirinto ainda lembra de você.</i></size>";
+                title.color = new Color(0.82f, 0.88f, 1f);
+                title.rectTransform.sizeDelta = new Vector2(1500f, 260f);
+                EditorUtility.SetDirty(title);
+            }
+        }
+
+        sb.AppendLine("• Minimapa circular (canto superior direito) que gira com o jogador");
+    }
+
+    static RectTransform NewStretchedUI(string name, Transform parent)
+    {
+        var go = new GameObject(name, typeof(RectTransform));
+        go.layer = LayerMask.NameToLayer("UI");
+        go.transform.SetParent(parent, false);
+        var rt = (RectTransform)go.transform;
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = rt.offsetMax = Vector2.zero;
+        return rt;
+    }
+
+    static ParticleSystem MakeParticles(string name, Transform parent, Vector3 localPos, Vector3 box,
+        float rate, Vector2 lifetime, Vector2 size, Color color, float speed, int max, float noise)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(parent, false);
+        go.transform.localPosition = localPos;
+        var ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+        var main = ps.main;
+        main.loop = true;
+        main.prewarm = true;
+        main.playOnAwake = true;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(lifetime.x, lifetime.y);
+        main.startSpeed = speed;
+        main.startSize = new ParticleSystem.MinMaxCurve(size.x, size.y);
+        main.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+        main.startColor = color;
+        main.maxParticles = max;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+        var em = ps.emission;
+        em.rateOverTime = rate;
+
+        var sh = ps.shape;
+        sh.shapeType = ParticleSystemShapeType.Box;
+        sh.scale = box;
+
+        var nz = ps.noise;
+        nz.enabled = noise > 0f;
+        nz.strength = noise;
+        nz.frequency = 0.3f;
+
+        var col = ps.colorOverLifetime;
+        col.enabled = true;
+        var g = new Gradient();
+        g.SetKeys(
+            new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(Color.white, 1f) },
+            new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(1f, 0.3f), new GradientAlphaKey(1f, 0.7f), new GradientAlphaKey(0f, 1f) });
+        col.color = g;
+
+        var rend = go.GetComponent<ParticleSystemRenderer>();
+        rend.sharedMaterial = AssetDatabase.GetBuiltinExtraResource<Material>("Default-ParticleSystem.mat");
+        rend.renderMode = ParticleSystemRenderMode.Billboard;
+        rend.shadowCastingMode = ShadowCastingMode.Off;
+        return ps;
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  Helpers
+    // ═════════════════════════════════════════════════════════════════════
     static void DestroyIfExists(string name)
     {
         var go = GameObject.Find(name);
-        if (go != null) UnityEngine.Object.DestroyImmediate(go);
+        if (go != null) Object.DestroyImmediate(go);
+    }
+
+    static void EnsureFolder(string path)
+    {
+        if (!AssetDatabase.IsValidFolder(path))
+            AssetDatabase.CreateFolder("Assets", path.Substring("Assets/".Length));
+    }
+
+    static void Shuffle<T>(List<T> list, System.Random rng)
+    {
+        for (int i = list.Count - 1; i > 0; i--)
+        {
+            int j = rng.Next(i + 1);
+            var tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+        }
     }
 
     // Campos [SerializeField] privados: preenchidos por reflexão.
@@ -248,12 +804,218 @@ public static class OblivionMazeBuilder
             return;
         }
         f.SetValue(target, value);
-        var uo = target as UnityEngine.Object;
+        var uo = target as Object;
         if (uo != null) EditorUtility.SetDirty(uo);
     }
 
     // ═════════════════════════════════════════════════════════════════════
-    //  Materiais e texturas sujas (100% geradas por código)
+    //  Materiais
+    // ═════════════════════════════════════════════════════════════════════
+    static Mats BuildMaterials()
+    {
+        var m = new Mats();
+        m.wall = GetWallMaterials(false);
+        foreach (var w in m.wall)
+        {
+            w.color = new Color(0.78f, 0.75f, 0.72f);
+            w.mainTextureScale = Vector2.one; // UV já vem em metros do mundo
+            EditorUtility.SetDirty(w);
+        }
+
+        m.floor = GetFloorMaterial(false);
+        m.floor.color = new Color(0.7f, 0.68f, 0.66f);
+        m.floor.mainTextureScale = Vector2.one;
+        m.floor.SetFloat("_Glossiness", 0.32f); // chão úmido reflete a lanterna
+        EditorUtility.SetDirty(m.floor);
+
+        Texture wallAlb = m.wall[2].mainTexture, wallNrm = m.wall[2].GetTexture("_BumpMap");
+        Texture floorAlb = m.floor.mainTexture, floorNrm = m.floor.GetTexture("_BumpMap");
+
+        m.frame = SimpleMat("Stone_Frame", new Color(0.45f, 0.43f, 0.41f), wallAlb, wallNrm, 0f, 0.1f, null);
+        m.wood  = SimpleMat("Door_Wood", new Color(0.32f, 0.2f, 0.12f), floorAlb, floorNrm, 0f, 0.15f, null);
+        m.iron  = SimpleMat("Iron_Dark", new Color(0.1f, 0.09f, 0.085f), null, null, 0.7f, 0.35f, null);
+        m.glow  = SimpleMat("Exit_Glow", Color.black, null, null, 0f, 0f, ExitColor * 2.5f);
+        m.wax   = SimpleMat("Candle_Wax", new Color(0.82f, 0.78f, 0.66f), null, null, 0f, 0.25f, null);
+        m.flame = SimpleMat("Candle_Flame", new Color(1f, 0.6f, 0.25f), null, null, 0f, 0f, new Color(1f, 0.5f, 0.15f) * 3f);
+        m.body  = SimpleMat("Apparition_Body", new Color(0.01f, 0.01f, 0.01f), null, null, 0f, 0f, null);
+        m.eyes  = SimpleMat("Apparition_Eyes", Color.black, null, null, 0f, 0f, new Color(0.85f, 0.9f, 0.95f) * 1.6f);
+        m.scratches = DecalMat("Decal_Scratches", 11, true);
+        m.stain     = DecalMat("Decal_Stain", 23, false);
+        AssetDatabase.SaveAssets();
+        return m;
+    }
+
+    static Material SimpleMat(string name, Color color, Texture albedo, Texture normal, float metallic, float gloss, Color? emission)
+    {
+        EnsureFolder(MatFolder);
+        string path = MatFolder + "/" + name + ".mat";
+        var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (m == null)
+        {
+            m = new Material(Shader.Find("Standard"));
+            AssetDatabase.CreateAsset(m, path);
+        }
+        m.color = color;
+        m.mainTexture = albedo;
+        m.SetTexture("_BumpMap", normal);
+        if (normal != null) m.EnableKeyword("_NORMALMAP"); else m.DisableKeyword("_NORMALMAP");
+        m.SetFloat("_Metallic", metallic);
+        m.SetFloat("_Glossiness", gloss);
+        if (emission.HasValue)
+        {
+            m.EnableKeyword("_EMISSION");
+            m.SetColor("_EmissionColor", emission.Value);
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+        }
+        else
+        {
+            m.DisableKeyword("_EMISSION");
+            m.SetColor("_EmissionColor", Color.black);
+        }
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    /// <summary>Material "recortado" (alpha cutout) para marcas coladas nas paredes.</summary>
+    static Material DecalMat(string name, int seed, bool scratches)
+    {
+        string texPath = MatFolder + "/" + name + ".png";
+        if (AssetDatabase.LoadAssetAtPath<Texture2D>(texPath) == null)
+        {
+            var tex = scratches ? GenScratches(256, seed) : GenStain(256, seed);
+            System.IO.File.WriteAllBytes(texPath, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(texPath);
+            var imp = AssetImporter.GetAtPath(texPath) as TextureImporter;
+            if (imp != null)
+            {
+                imp.alphaIsTransparency = true;
+                imp.wrapMode = TextureWrapMode.Clamp;
+                imp.SaveAndReimport();
+            }
+        }
+        var albedo = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+
+        var m = SimpleMat(name, Color.white, albedo, null, 0f, scratches ? 0.05f : 0.45f, null);
+        m.SetFloat("_Mode", 1f); // Cutout
+        m.SetOverrideTag("RenderType", "TransparentCutout");
+        m.SetInt("_SrcBlend", (int)BlendMode.One);
+        m.SetInt("_DstBlend", (int)BlendMode.Zero);
+        m.SetInt("_ZWrite", 1);
+        m.EnableKeyword("_ALPHATEST_ON");
+        m.DisableKeyword("_ALPHABLEND_ON");
+        m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        m.SetFloat("_Cutoff", 0.35f);
+        m.renderQueue = (int)RenderQueue.AlphaTest;
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    static Texture2D GenScratches(int n, int seed)
+    {
+        var rng = new System.Random(seed);
+        var px = new Color[n * n];
+        Color ink = new Color(0.05f, 0.04f, 0.035f, 1f);
+
+        // Grupos de 4 riscos + 1 cortando (contagem de dias)
+        int groups = 4;
+        for (int g = 0; g < groups; g++)
+        {
+            float gx = 20 + (g % 2) * 120 + rng.Next(15);
+            float gy = 30 + (g / 2) * 110 + rng.Next(15);
+            for (int s = 0; s < 4; s++)
+            {
+                float x = gx + s * 16 + rng.Next(5);
+                Line(px, n, x, gy, x + rng.Next(-6, 7), gy + 70 + rng.Next(15), 2.2f, ink, rng);
+            }
+            Line(px, n, gx - 8, gy + 10, gx + 70, gy + 60, 2.2f, ink, rng);
+        }
+        // arranhões soltos
+        for (int k = 0; k < 6; k++)
+        {
+            float x = rng.Next(n), y = rng.Next(n);
+            Line(px, n, x, y, x + rng.Next(-40, 40), y + rng.Next(-60, -10), 1.4f, ink, rng);
+        }
+
+        var t = new Texture2D(n, n, TextureFormat.RGBA32, true);
+        t.SetPixels(px);
+        t.Apply();
+        return t;
+    }
+
+    static void Line(Color[] px, int n, float x0, float y0, float x1, float y1, float th, Color col, System.Random rng)
+    {
+        float len = Mathf.Max(1f, Vector2.Distance(new Vector2(x0, y0), new Vector2(x1, y1)));
+        for (float s = 0; s <= len; s += 0.5f)
+        {
+            float k = s / len;
+            float cx = Mathf.Lerp(x0, x1, k) + (float)(rng.NextDouble() - 0.5) * 1.2f;
+            float cy = Mathf.Lerp(y0, y1, k);
+            float w = th * (0.6f + 0.4f * Mathf.Sin(k * Mathf.PI)); // afina nas pontas
+            int r = Mathf.CeilToInt(w);
+            for (int dy = -r; dy <= r; dy++)
+                for (int dx = -r; dx <= r; dx++)
+                {
+                    int x = Mathf.RoundToInt(cx) + dx, y = Mathf.RoundToInt(cy) + dy;
+                    if (x < 0 || y < 0 || x >= n || y >= n) continue;
+                    if (dx * dx + dy * dy <= w * w) px[y * n + x] = col;
+                }
+        }
+    }
+
+    static Texture2D GenStain(int n, int seed)
+    {
+        var rng = new System.Random(seed);
+        float off = seed * 7.13f;
+        var mask = new float[n * n];
+
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float u = (float)x / n, v = (float)y / n;
+                float d = Vector2.Distance(new Vector2(u, v), new Vector2(0.5f, 0.62f)) * 2f;
+                float nz = Fbm(u, v, 4, off, 3f);
+                mask[y * n + x] = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((0.75f - d - (nz - 0.5f) * 0.6f) * 4f));
+            }
+
+        // escorridos para baixo
+        for (int k = 0; k < 7; k++)
+        {
+            int x = (int)(n * (0.3f + 0.4f * (float)rng.NextDouble()));
+            int y0 = (int)(n * 0.55f);
+            int len = (int)(n * (0.15f + 0.35f * (float)rng.NextDouble()));
+            float w0 = 2f + (float)rng.NextDouble() * 3f;
+            for (int i = 0; i < len; i++)
+            {
+                int y = y0 - i;
+                if (y < 0) break;
+                float w = w0 * (1f - (float)i / len * 0.6f);
+                if (i == len - 1) w += 2f; // gota na ponta
+                for (int dx = -(int)w; dx <= (int)w; dx++)
+                {
+                    int xx = x + dx;
+                    if (xx >= 0 && xx < n) mask[y * n + xx] = 1f;
+                }
+            }
+        }
+
+        var px = new Color[n * n];
+        for (int i = 0; i < px.Length; i++)
+        {
+            float nz = Fbm((i % n) / (float)n, (i / n) / (float)n, 3, off + 40f, 6f);
+            Color c = new Color(0.2f, 0.025f, 0.02f) * Mathf.Lerp(0.55f, 1.15f, nz);
+            c.a = mask[i];
+            px[i] = c;
+        }
+
+        var t = new Texture2D(n, n, TextureFormat.RGBA32, true);
+        t.SetPixels(px);
+        t.Apply();
+        return t;
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  Materiais e texturas sujas das paredes/chão (100% geradas por código)
     // ═════════════════════════════════════════════════════════════════════
     static Material[] GetWallMaterials(bool force)
     {
@@ -270,8 +1032,7 @@ public static class OblivionMazeBuilder
 
     static Material GetOrCreateMaterial(string name, int seed, bool floor, bool force)
     {
-        if (!AssetDatabase.IsValidFolder(MatFolder))
-            AssetDatabase.CreateFolder("Assets", "Materials");
+        EnsureFolder(MatFolder);
 
         string matPath    = MatFolder + "/" + name + ".mat";
         string albedoPath = MatFolder + "/" + name + "_albedo.png";
@@ -288,8 +1049,8 @@ public static class OblivionMazeBuilder
             GenerateTextures(seed, floor, out albedo, out normal);
             System.IO.File.WriteAllBytes(albedoPath, albedo.EncodeToPNG());
             System.IO.File.WriteAllBytes(normalPath, normal.EncodeToPNG());
-            UnityEngine.Object.DestroyImmediate(albedo);
-            UnityEngine.Object.DestroyImmediate(normal);
+            Object.DestroyImmediate(albedo);
+            Object.DestroyImmediate(normal);
 
             AssetDatabase.ImportAsset(albedoPath);
             AssetDatabase.ImportAsset(normalPath);
@@ -322,8 +1083,7 @@ public static class OblivionMazeBuilder
             mat.SetFloat("_BumpScale", 1f);
             mat.SetFloat("_Metallic", 0f);
             mat.SetFloat("_Glossiness", floor ? 0.22f : 0.08f);
-            // chão/teto: uma repetição da textura por célula do labirinto
-            mat.mainTextureScale = floor ? new Vector2(Cols, Rows) : Vector2.one;
+            mat.mainTextureScale = Vector2.one;
 
             EditorUtility.SetDirty(mat);
             AssetDatabase.SaveAssets();
@@ -361,13 +1121,11 @@ public static class OblivionMazeBuilder
 
                 Color c = baseCol * Mathf.Lerp(0.55f, 1.25f, h);
 
-                // manchas marrons
                 float stainMask = Mathf.SmoothStep(0.48f, 0.72f, stain);
                 c = Color.Lerp(c, stainCol * Mathf.Lerp(0.7f, 1.2f, h), stainMask * 0.75f);
 
                 if (!floor)
                 {
-                    // escorridos verticais
                     c *= 1f - 0.45f * Mathf.SmoothStep(0.60f, 0.85f, streak);
 
                     // sujeira e limo perto do chão (v = 0 é a base da parede)
@@ -377,7 +1135,6 @@ public static class OblivionMazeBuilder
                     c *= 1f - 0.40f * low;
                 }
 
-                // pontos escuros
                 c *= 1f - 0.5f * Mathf.SmoothStep(0.68f, 0.85f, blot);
 
                 c.a = 1f;
@@ -386,7 +1143,6 @@ public static class OblivionMazeBuilder
             }
         }
 
-        // Normal map a partir do mapa de altura (com wrap, para repetir sem emenda)
         float strength = floor ? 18f : 25f;
         var nm = new Color[n * n];
         for (int y = 0; y < n; y++)
@@ -432,7 +1188,7 @@ public static class OblivionMazeBuilder
             f *= 2f;
         }
         float r = sum / norm;
-        return Mathf.Clamp01((r - 0.5f) * 1.9f + 0.5f); // devolve contraste
+        return Mathf.Clamp01((r - 0.5f) * 1.9f + 0.5f);
     }
 }
 #endif
