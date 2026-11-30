@@ -625,6 +625,8 @@ public static class OblivionMazeBuilder
         // A câmera estava em (0.6, 2.2, -1.3): atrás e fora da cápsula do jogador,
         // por isso entrava nas paredes. Volta para os olhos, no eixo do corpo.
         cam.transform.localPosition = new Vector3(0f, 1.6f, 0f);
+        cam.orthographic = false;   // sobra da câmera 2D: em ortográfico o plano de corte atravessa as paredes
+        cam.fieldOfView = 65f;
         cam.nearClipPlane = 0.05f;
         cam.farClipPlane = 80f;
         cam.clearFlags = CameraClearFlags.SolidColor;

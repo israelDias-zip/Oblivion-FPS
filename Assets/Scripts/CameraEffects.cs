@@ -41,6 +41,16 @@ public class CameraEffects : MonoBehaviour
     private Vector3 restLocalPos;
     private float bobTimer;
 
+    void Awake()
+    {
+        // Câmera em primeira pessoa precisa ser em perspectiva e com near clip
+        // menor que o raio do jogador; senão o plano de corte entra nas paredes.
+        Camera cam = GetComponent<Camera>();
+        cam.orthographic = false;
+        cam.nearClipPlane = Mathf.Min(cam.nearClipPlane, 0.05f);
+        clipRadius = Mathf.Max(clipRadius, cam.nearClipPlane * 3f);
+    }
+
     void Start()
     {
         restLocalPos = transform.localPosition;

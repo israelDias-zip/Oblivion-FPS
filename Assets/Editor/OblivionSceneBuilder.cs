@@ -71,6 +71,7 @@ public static class OblivionSceneBuilder
         }
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = Color.black;
+        cam.orthographic = false;
         cam.nearClipPlane = 0.05f;
         return cam;
     }
