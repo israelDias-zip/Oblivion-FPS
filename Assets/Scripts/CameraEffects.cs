@@ -6,7 +6,10 @@ using UnityEngine;
 /// Fica na câmera (filha do Player). Cuida de:
 ///  - Head bob: balanço leve ao caminhar/correr.
 ///  - Shake: usado pelo SanityHUD quando a sanidade está crítica.
-/// Ambos mexem só em localPosition, então não conflitam com o MouseLook
+///  - Anti-clipping: impede a câmera de entrar nas paredes. Um SphereCast sai
+///    do centro do corpo do jogador até a posição desejada da câmera; se bater
+///    em algo, a câmera para antes da parede.
+/// Tudo mexe só em localPosition, então não conflita com o MouseLook
 /// (que mexe só em localRotation).
 ///
 /// SETUP:
@@ -26,11 +29,27 @@ public class CameraEffects : MonoBehaviour
     [SerializeField] private float bobAmount = 0.035f;
     [SerializeField] private float sprintBobMultiplier = 1.4f;
 
+    [Header("Colisão (não deixa a câmera entrar nas paredes)")]
+    [SerializeField] private bool preventClipping = true;
+    [Tooltip("Raio da esfera de teste. Precisa ser maior que o Near Clip da câmera.")]
+    [SerializeField] private float clipRadius = 0.2f;
+    [SerializeField] private LayerMask clipMask = ~0;
+
     /// <summary>Deslocamento de shake, controlado externamente (ex.: SanityHUD).</summary>
     public Vector3 ShakeOffset { get; set; } = Vector3.zero;
 
     private Vector3 restLocalPos;
     private float bobTimer;
+
+    void Awake()
+    {
+        // Câmera em primeira pessoa precisa ser em perspectiva e com near clip
+        // menor que o raio do jogador; senão o plano de corte entra nas paredes.
+        Camera cam = GetComponent<Camera>();
+        cam.orthographic = false;
+        cam.nearClipPlane = Mathf.Min(cam.nearClipPlane, 0.05f);
+        clipRadius = Mathf.Max(clipRadius, cam.nearClipPlane * 3f);
+    }
 
     void Start()
     {
@@ -63,6 +82,33 @@ public class CameraEffects : MonoBehaviour
             }
         }
 
-        transform.localPosition = restLocalPos + bobOffset + ShakeOffset;
+        Vector3 desired = restLocalPos + bobOffset + ShakeOffset;
+        if (preventClipping && transform.parent != null)
+            desired = ResolveClipping(desired);
+
+        transform.localPosition = desired;
+    }
+
+    /// <summary>
+    /// Lança uma esfera do eixo do corpo (onde o CharacterController garante
+    /// espaço livre) até a posição desejada. Se algo estiver no caminho,
+    /// devolve a posição segura logo antes do obstáculo.
+    /// </summary>
+    Vector3 ResolveClipping(Vector3 desiredLocal)
+    {
+        Transform body = transform.parent;
+        Vector3 pivot = body.TransformPoint(new Vector3(0f, desiredLocal.y, 0f));
+        Vector3 target = body.TransformPoint(desiredLocal);
+
+        Vector3 dir = target - pivot;
+        float dist = dir.magnitude;
+        if (dist < 0.0001f) return desiredLocal;
+        dir /= dist;
+
+        RaycastHit hit;
+        if (Physics.SphereCast(pivot, clipRadius, dir, out hit, dist, clipMask, QueryTriggerInteraction.Ignore))
+            return body.InverseTransformPoint(pivot + dir * Mathf.Max(0f, hit.distance));
+
+        return desiredLocal;
     }
 }
