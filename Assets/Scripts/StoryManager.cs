@@ -119,12 +119,16 @@ public class StoryManager : MonoBehaviour
         if (cam == null) return null;
 
         var ray = new Ray(cam.transform.position, cam.transform.forward);
-        RaycastHit hit;
-        // SphereCast para não exigir mira perfeita
-        if (Physics.SphereCast(ray, 0.2f, out hit, interactDistance, ~0, QueryTriggerInteraction.Collide))
+        // SphereCast para não exigir mira perfeita. Gatilhos invisíveis (zonas de
+        // susto, armadilhas) são ignorados; paredes e objetos sólidos param a busca.
+        var hits = Physics.SphereCastAll(ray, 0.2f, interactDistance, ~0, QueryTriggerInteraction.Collide);
+        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+        foreach (var hit in hits)
         {
+            if (hit.collider.GetComponentInParent<PlayerController>() != null) continue;
             var it = hit.collider.GetComponentInParent<IInteractable>();
-            if (it != null && it.CanInteract) return it;
+            if (it != null) return it.CanInteract ? it : null;
+            if (!hit.collider.isTrigger) return null;
         }
         return null;
     }

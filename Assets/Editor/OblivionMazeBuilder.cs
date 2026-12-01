@@ -151,8 +151,9 @@ public static class OblivionMazeBuilder
         BuildWallsAndFloor(map, mats, root);
         sb.AppendLine("• Paredes de " + WallH + " m numa malha única (sem blocos empilhados)");
 
-        MazeExit exit = BuildDoorway(mats, root);
-        sb.AppendLine("• Saída: passagem de pedra com porta entreaberta e luz pálida");
+        SpookyDoor exitDoor;
+        MazeExit exit = BuildDoorway(mats, root, out exitDoor);
+        sb.AppendLine("• Saída: passagem de pedra com porta trancada e luz pálida vazando");
 
         BuildTraps(root);
         BuildProps(map, mats, root, rng, sb);
@@ -166,6 +167,7 @@ public static class OblivionMazeBuilder
         BuildHudExtras(player, map, exit, sb);
         BuildCentralRoom(mats, root, sb);
         BuildStory(map, mats, root, sb);
+        BuildAltar(mats, root, exitDoor, sb);
 
         // Player acorda na sala central, olhando para a mesa com as duas cadeiras
         player.transform.position = CellPos(StartR, StartC) + new Vector3(0f, 0.1f, 0f);
@@ -341,7 +343,7 @@ public static class OblivionMazeBuilder
     // ═════════════════════════════════════════════════════════════════════
     //  Saída: passagem de pedra + porta entreaberta + luz do outro lado
     // ═════════════════════════════════════════════════════════════════════
-    static MazeExit BuildDoorway(Mats mats, Transform root)
+    static MazeExit BuildDoorway(Mats mats, Transform root, out SpookyDoor exitDoor)
     {
         Vector3 room = CellPos(ExitRoomR, ExitC);
         Vector3 alcove = CellPos(ExitRoomR - 1, ExitC);
@@ -365,9 +367,13 @@ public static class OblivionMazeBuilder
         MakeMeshObject("Doorway", root, SaveMesh(mb.ToMesh("Maze_Doorway"), "Maze_Doorway"),
             new[] { mats.wall[0], mats.frame }, true);
 
-        // Porta velha, presa na dobradiça da direita, aberta para dentro
+        // Porta velha, presa na dobradiça da direita. Começa TRANCADA: só o altar abre.
+        var exitDoorGO = new GameObject("ExitDoor");
+        exitDoorGO.transform.SetParent(root, false);
+        exitDoorGO.transform.position = new Vector3(room.x, 0f, zc);
+        exitDoorGO.transform.rotation = Quaternion.LookRotation(Vector3.forward); // para dentro do nicho
         var pivot = new GameObject("DoorPivot").transform;
-        pivot.SetParent(root, false);
+        pivot.SetParent(exitDoorGO.transform, false);
         pivot.position = new Vector3(dr, 0f, zc);
         var dm = new MeshBuilder(2);
         dm.Box(0, new Vector3(-doorW / 2f, doorH / 2f, 0f), new Vector3(doorW - 0.05f, doorH - 0.05f, 0.1f));
@@ -380,7 +386,12 @@ public static class OblivionMazeBuilder
         var dcol = door.AddComponent<BoxCollider>();
         dcol.center = new Vector3(-doorW / 2f, doorH / 2f, 0f);
         dcol.size = new Vector3(doorW, doorH, 0.12f);
-        pivot.localRotation = Quaternion.Euler(0f, 70f, 0f);
+        pivot.localRotation = Quaternion.identity; // fechada
+        exitDoor = exitDoorGO.AddComponent<SpookyDoor>();
+        exitDoor.Setup(pivot, false, true);
+        Set(exitDoor, "openAngle", 75f);
+        Set(exitDoor, "openSeconds", 2.4f);
+        Set(exitDoor, "lockedThought", "Não abre. Falta alguma coisa... falta eu lembrar.");
 
         // "Luz do outro lado": painel brilhante no fundo do nicho
         var glow = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -416,8 +427,76 @@ public static class OblivionMazeBuilder
         Set(exit, "exitLight", l);
         Set(exit, "exitColor", ExitColor);
         Set(exit, "glowRenderers", new Renderer[] { glow.GetComponent<Renderer>() });
-        Set(exit, "door", pivot);
+        Set(exit, "door", null); // quem mexe na porta agora é o SpookyDoor (trancada até o altar)
         return exit;
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  Puzzle: altar das cinco velas na sala da saída
+    // ═════════════════════════════════════════════════════════════════════
+    static void BuildAltar(Mats mats, Transform root, SpookyDoor exitDoor, StringBuilder sb)
+    {
+        Vector3 room = CellPos(ExitRoomR, ExitC);
+        var altarGO = new GameObject("Altar");
+        altarGO.transform.SetParent(root, false);
+        // encostado na parede sul da sala, virado para a porta
+        altarGO.transform.position = room + Vector3.back * (Cell / 2f - 0.45f);
+        altarGO.transform.rotation = Quaternion.LookRotation(Vector3.forward);
+        var t = altarGO.transform;
+
+        var slab = Prim(PrimitiveType.Cube, "Slab", t, new Vector3(0f, 0.5f, 0f), new Vector3(2.8f, 1f, 0.6f), mats.frame);
+        slab.AddComponent<BoxCollider>();
+        Prim(PrimitiveType.Cube, "Top", t, new Vector3(0f, 1.03f, 0f), new Vector3(3f, 0.06f, 0.7f), mats.frame);
+        AddDecal(t, ExitRoomR, ExitC, 1, mats.stain, 2.2f, 1.6f); // mancha na parede acima
+
+        // velas em ordem embaralhada (fixa), para a posição não entregar a resposta
+        int[] order = { 3, 0, 4, 1, 2 };
+        var candles = new AltarCandle[StoryData.StageCount];
+        var puzzle = altarGO.AddComponent<AltarPuzzle>();
+        for (int i = 0; i < order.Length; i++)
+        {
+            int stage = order[i];
+            var holder = new GameObject("Candle_" + StoryData.StageNames[stage]).transform;
+            holder.SetParent(t, false);
+            holder.localPosition = new Vector3(-1.1f + i * 0.55f, 1.06f, 0f);
+            float h = 0.16f + 0.05f * ((i * 7) % 3);
+            Prim(PrimitiveType.Cylinder, "Wax", holder, new Vector3(0f, h, 0f), new Vector3(0.08f, h, 0.08f), mats.wax);
+            var flame = Prim(PrimitiveType.Sphere, "Flame", holder, new Vector3(0f, h * 2f + 0.05f, 0f), new Vector3(0.045f, 0.09f, 0.045f), mats.flame);
+            flame.GetComponent<Renderer>().shadowCastingMode = ShadowCastingMode.Off;
+
+            var lgo = new GameObject("CandleLight");
+            lgo.transform.SetParent(holder, false);
+            lgo.transform.localPosition = new Vector3(0f, h * 2f + 0.15f, 0.15f);
+            var l = lgo.AddComponent<Light>();
+            l.type = LightType.Point;
+            l.color = new Color(1f, 0.55f, 0.25f);
+            l.intensity = 0.9f;
+            l.range = 4f;
+            l.shadows = LightShadows.None;
+            var fl = lgo.AddComponent<FlickerLight>();
+            Set(fl, "flameRenderer", flame.transform);
+            Set(fl, "baseIntensity", 0.9f);
+
+            var col = holder.gameObject.AddComponent<BoxCollider>();
+            col.isTrigger = true;
+            col.center = new Vector3(0f, 0.2f, 0f);
+            col.size = new Vector3(0.4f, 0.6f, 0.5f);
+
+            var ac = holder.gameObject.AddComponent<AltarCandle>();
+            ac.Setup(stage, puzzle, flame, l);
+            EditorUtility.SetDirty(ac);
+            candles[i] = ac;
+        }
+
+        // área da sala: dispara a inscrição e a pressão extra na sanidade
+        var zone = altarGO.AddComponent<BoxCollider>();
+        zone.isTrigger = true;
+        zone.center = new Vector3(0f, 1.5f, Cell / 2f - 0.45f);
+        zone.size = new Vector3(Cell * 0.95f, 3f, Cell * 0.95f);
+
+        puzzle.Setup(candles, exitDoor);
+        EditorUtility.SetDirty(puzzle);
+        sb.AppendLine("• Altar das cinco velas: acender na ordem do luto destranca a saída");
     }
 
     // ═════════════════════════════════════════════════════════════════════
