@@ -41,7 +41,7 @@ public class GameController : MonoBehaviour
         Time.timeScale = 0f;
 
         if (mainMenuTitleText   != null) mainMenuTitleText.text    = "OBLIVION";
-        if (mainMenuSubtitleText != null) mainMenuSubtitleText.text = isGameOver ? "SANIDADE ESGOTADA" : "";
+        if (mainMenuSubtitleText != null) mainMenuSubtitleText.text = isGameOver ? "A MENTE COLAPSOU" : "";
         if (mainMenuButtonText  != null) mainMenuButtonText.text   = isGameOver ? "REINICIAR" : "INICIAR";
 
         if (mainMenuPanel != null) mainMenuPanel.SetActive(true);
@@ -99,6 +99,23 @@ public class GameController : MonoBehaviour
         AudioManager.Instance?.StopAmbient();
         if (winPanel != null) winPanel.SetActive(true);
         Debug.Log("[Oblivion] VITÓRIA!");
+    }
+
+    /// <summary>Vitória com título e texto próprios (finais da história).</summary>
+    public void TriggerEnding(string title, string body)
+    {
+        if (State != GameState.Playing) return;
+        if (winPanel != null)
+        {
+            var t = winPanel.transform.Find("WinTitle");
+            var text = t != null ? t.GetComponent<Text>() : null;
+            if (text != null)
+            {
+                text.supportRichText = true;
+                text.text = title + "\n<size=32><i>" + body + "</i></size>";
+            }
+        }
+        TriggerWin();
     }
 
     // ── Game Over ─────────────────────────────────────────────────────────

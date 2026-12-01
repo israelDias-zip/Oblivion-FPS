@@ -73,6 +73,33 @@ public static class StoryData
         "Preciso sair daqui antes que eu me esqueça de mim."
     };
 
+    // ── Decisão final e finais ───────────────────────────────────────────
+    /// <summary>Quantas lembranças encaradas (de 5) para o final verdadeiro.</summary>
+    public const int FacedForTrueEnding = 4;
+
+    public const string PromptThreshold = "[E] Seguir em frente     [Q] Olhar para trás";
+
+    public static readonly string[] ThresholdThoughts =
+    {
+        "Se eu atravessar, deixo tudo isso para trás.",
+        "Mas não preciso deixar você."
+    };
+
+    public const string EndingTrueTitle = "ACEITAÇÃO";
+    public const string EndingTrueText =
+        "Ele atravessou a porta lembrando de tudo.\n" +
+        "O luto não acabou. Mas agora ele sabe quem é sem você.";
+
+    public const string EndingEscapeTitle = "VOCÊ ESCAPOU";
+    public const string EndingEscapeText =
+        "...mas deixou lembranças para trás.\n" +
+        "O labirinto ainda guarda o que você não quis ver.";
+
+    public const string EndingForgetTitle = "ESQUECIMENTO";
+    public const string EndingForgetText =
+        "Ele voltou para a mesa e serviu as duas xícaras.\n" +
+        "E esqueceu, mais uma vez, que estava sozinho.";
+
     // ── Avisos ───────────────────────────────────────────────────────────
     public const string PromptFragment = "[E] Encarar a lembrança     [Q] Deixar para lá";
     public const string PromptClose = "[E] Fechar";

@@ -127,8 +127,8 @@ public class StoryManager : MonoBehaviour
         {
             if (hit.collider.GetComponentInParent<PlayerController>() != null) continue;
             var it = hit.collider.GetComponentInParent<IInteractable>();
-            if (it != null) return it.CanInteract ? it : null;
-            if (!hit.collider.isTrigger) return null;
+            if (it != null && it.CanInteract) return it;
+            if (!hit.collider.isTrigger) return null; // sólido (parede, porta já usada) bloqueia
         }
         return null;
     }
@@ -167,6 +167,24 @@ public class StoryManager : MonoBehaviour
         }
 
         OnMemoryResolved?.Invoke(stage, faced);
+    }
+
+    /// <summary>
+    /// Encerra o jogo com o final certo:
+    ///  - olhou para trás  -> Esquecimento
+    ///  - seguiu em frente encarando quase todas as lembranças -> Aceitação (final verdadeiro)
+    ///  - seguiu em frente fugindo das lembranças -> Fuga
+    /// </summary>
+    public void FinishGame(bool lookedBack)
+    {
+        var gc = GameController.Instance;
+        if (gc == null) return;
+        if (lookedBack)
+            gc.TriggerEnding(StoryData.EndingForgetTitle, StoryData.EndingForgetText);
+        else if (FacedCount >= StoryData.FacedForTrueEnding)
+            gc.TriggerEnding(StoryData.EndingTrueTitle, StoryData.EndingTrueText);
+        else
+            gc.TriggerEnding(StoryData.EndingEscapeTitle, StoryData.EndingEscapeText);
     }
 
     /// <summary>Mostra um pensamento do protagonista na parte de baixo da tela.</summary>

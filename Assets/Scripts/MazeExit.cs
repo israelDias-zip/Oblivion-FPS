@@ -126,7 +126,15 @@ public class MazeExit : MonoBehaviour
 
     void OnTriggerEnter(Collider other)
     {
-        if (escaping || !other.CompareTag("Player")) return;
+        if (escaping || !other.CompareTag("Player") || FinalChoice.LookingBack) return;
+        if (GameController.Instance != null && GameController.Instance.State != GameController.GameState.Playing) return;
+        StartCoroutine(Escape());
+    }
+
+    /// <summary>Atravessa a porta (chamado pela escolha final "Seguir em frente").</summary>
+    public void Leave()
+    {
+        if (escaping) return;
         if (GameController.Instance != null && GameController.Instance.State != GameController.GameState.Playing) return;
         StartCoroutine(Escape());
     }
@@ -148,7 +156,9 @@ public class MazeExit : MonoBehaviour
             yield return null;
         }
 
-        GameController.Instance?.TriggerWin();
+        // O final depende das lembranças encaradas (StoryManager); sem história, vitória simples
+        if (StoryManager.Instance != null) StoryManager.Instance.FinishGame(false);
+        else GameController.Instance?.TriggerWin();
 
         // Depois da vitória o clarão vira escuridão aos poucos
         e = 0f;

@@ -42,6 +42,29 @@ public class SpookyDoor : MonoBehaviour, IInteractable
 
     public void Unlock() { locked = false; }
 
+    /// <summary>Bate a porta com força e tranca de novo.</summary>
+    public void Slam()
+    {
+        StopAllCoroutines();
+        StartCoroutine(SlamRoutine());
+    }
+
+    IEnumerator SlamRoutine()
+    {
+        busy = true;
+        Quaternion from = pivot.localRotation;
+        for (float t = 0f; t < 0.25f; t += Time.deltaTime)
+        {
+            pivot.localRotation = Quaternion.Slerp(from, Quaternion.identity, t / 0.25f);
+            yield return null;
+        }
+        pivot.localRotation = Quaternion.identity;
+        ProceduralAmbience.Instance?.PlaySfx(ProceduralAmbience.Sfx.Knock, transform.position + Vector3.up * 1.4f, 1f, 0.5f);
+        open = false;
+        locked = true;
+        busy = false;
+    }
+
     /// <summary>Abre sem passar pelo jogador (ex.: o altar destranca a saída).</summary>
     public void ForceOpen()
     {

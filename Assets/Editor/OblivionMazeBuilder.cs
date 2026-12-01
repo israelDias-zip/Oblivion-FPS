@@ -168,6 +168,7 @@ public static class OblivionMazeBuilder
         BuildCentralRoom(mats, root, sb);
         BuildStory(map, mats, root, sb);
         BuildAltar(mats, root, exitDoor, sb);
+        BuildThreshold(root, exitDoor, exit, sb);
 
         // Player acorda na sala central, olhando para a mesa com as duas cadeiras
         player.transform.position = CellPos(StartR, StartC) + new Vector3(0f, 0.1f, 0f);
@@ -429,6 +430,21 @@ public static class OblivionMazeBuilder
         Set(exit, "glowRenderers", new Renderer[] { glow.GetComponent<Renderer>() });
         Set(exit, "door", null); // quem mexe na porta agora é o SpookyDoor (trancada até o altar)
         return exit;
+    }
+
+    /// <summary>Decisão final, no vão da porta da saída: seguir em frente ou olhar para trás.</summary>
+    static void BuildThreshold(Transform root, SpookyDoor exitDoor, MazeExit exit, StringBuilder sb)
+    {
+        var go = new GameObject("FinalChoice");
+        go.transform.SetParent(root, false);
+        go.transform.position = CellPos(ExitRoomR, ExitC) + Vector3.forward * (Cell / 2f - 0.7f) + Vector3.up * 1.5f;
+        var box = go.AddComponent<BoxCollider>();
+        box.isTrigger = true;
+        box.size = new Vector3(2.4f, 3f, 1.4f);
+        var fc = go.AddComponent<FinalChoice>();
+        fc.Setup(exitDoor, exit);
+        EditorUtility.SetDirty(fc);
+        sb.AppendLine("• Decisão final na porta: seguir em frente ou olhar para trás (3 finais)");
     }
 
     // ═════════════════════════════════════════════════════════════════════
