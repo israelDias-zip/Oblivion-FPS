@@ -20,7 +20,7 @@ public class AltarCandle : MonoBehaviour, IInteractable
         get
         {
             bool known = StoryManager.Instance != null && StoryManager.Instance.HasMemory(stage);
-            return "[E] Acender a vela: " + (known ? StoryData.FragmentTitles[stage] : "???");
+            return "E  Acender: " + (known ? StoryData.FragmentTitles[stage] : "???");
         }
     }
 

@@ -79,21 +79,27 @@ public static class StoryData
     // ── Abertura (sala central) ──────────────────────────────────────────
     public static readonly string[] IntroThoughts =
     {
-        "Onde... eu estou?",
-        "Duas cadeiras. Por que tem duas cadeiras?",
+        "Onde... eu estou? Por que duas cadeiras?",
         "Preciso sair daqui antes que eu me esqueça de mim."
     };
+
+    // ── Altar da saída ───────────────────────────────────────────────────
+    public const string AltarHeader = "INSCRIÇÃO NA PEDRA";
+    public const string AltarTitle = "Cinco velas";
+    public const string AltarText =
+        "Primeiro eu neguei. Depois odiei. Depois implorei.\n" +
+        "Depois afundei. Só então...";
+    public const string AltarMissing = "Ainda faltam lembranças.";
 
     // ── Decisão final e finais ───────────────────────────────────────────
     /// <summary>Quantas lembranças encaradas (de 5) para o final verdadeiro.</summary>
     public const int FacedForTrueEnding = 4;
 
-    public const string PromptThreshold = "[E] Seguir em frente     [Q] Olhar para trás";
+    public const string PromptThreshold = "E  Seguir em frente      Q  Olhar para trás";
 
     public static readonly string[] ThresholdThoughts =
     {
-        "Se eu atravessar, deixo tudo isso para trás.",
-        "Mas não preciso deixar você."
+        "Atravessar não é esquecer você."
     };
 
     public const string EndingTrueTitle = "ACEITAÇÃO";
@@ -112,6 +118,6 @@ public static class StoryData
         "E esqueceu, mais uma vez, que estava sozinho.";
 
     // ── Avisos ───────────────────────────────────────────────────────────
-    public const string PromptFragment = "[E] Encarar a lembrança     [Q] Deixar para lá";
-    public const string PromptClose = "[E] Fechar";
+    public const string PromptFragment = "E  Encarar      Q  Deixar para lá";
+    public const string PromptClose = "E  fechar";
 }

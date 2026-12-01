@@ -46,7 +46,10 @@ public static class OblivionMazeBuilder
     const float Cell = 4f;          // largura do corredor (metros)
     const float WallH = 5.5f;       // altura das paredes (era 3.5 + blocos duplicados)
     static readonly bool BuildCeiling = false; // false = céu negro (some na neblina)
-    const float TrapDrain = 5f;     // sanidade perdida por gatilho
+    // Ritmo da sanidade (0-100). Uma partida completa leva ~12-15 min.
+    const float TrapDrain = 2f;          // por gatilho de caminho errado (são 8, alguns no caminho das lembranças)
+    const float PassiveDrain = 0.085f;   // por segundo: ~20 min só com o tempo, na fase Negação
+    const float ApparitionDrain = 3f;    // quando a aparição some depois de vista
     const int WallVariants = 3;
     const int TexSize = 512;
 
@@ -676,6 +679,7 @@ public static class OblivionMazeBuilder
 
         var app = root.AddComponent<Apparition>();
         app.SetSpots(spots.ToArray());
+        Set(app, "sanityDrain", ApparitionDrain);
         EditorUtility.SetDirty(app);
         sb.AppendLine("• Aparição: " + spots.Count + " pontos possíveis nos becos");
     }
@@ -731,6 +735,10 @@ public static class OblivionMazeBuilder
     /// </summary>
     static void BuildStory(char[,] map, Mats mats, Transform root, StringBuilder sb)
     {
+        // O valor salvo na cena tem prioridade sobre o do código: grava aqui.
+        var sanity = Object.FindObjectOfType<SanitySystem>();
+        if (sanity != null) Set(sanity, "passiveDrainPerSecond", PassiveDrain);
+
         var story = new GameObject("Story");
         story.AddComponent<StoryManager>();
         story.AddComponent<JumpscareDirector>();

@@ -18,8 +18,8 @@ public class AltarPuzzle : MonoBehaviour
 {
     [SerializeField] private AltarCandle[] candles;
     [SerializeField] private SpookyDoor exitDoor;
-    [SerializeField] private float wrongSanityLoss = 6f;
-    [SerializeField] private float extraDrainPerSecond = 0.5f;
+    [SerializeField] private float wrongSanityLoss = 4f;
+    [SerializeField] private float extraDrainPerSecond = 0.15f;
 
     public bool Solved { get; private set; }
     public event System.Action OnSolved;
@@ -45,11 +45,9 @@ public class AltarPuzzle : MonoBehaviour
             introduced = true;
             var sm = StoryManager.Instance;
             if (sm == null) return;
-            sm.Think("Cinco velas. Uma porta que não abre.", 3f);
-            sm.Think("Tem algo escrito na pedra: \"Primeiro eu neguei. Depois odiei.", 3.5f);
-            sm.Think("Depois implorei. Depois afundei. Só então...\"", 3.5f);
+            sm.ShowPanel(StoryData.AltarHeader, StoryData.AltarTitle, StoryData.AltarText);
             if (sm.CollectedCount < StoryData.StageCount)
-                sm.Think("Ainda faltam lembranças. Eu preciso encontrar todas.", 3f);
+                sm.Think(StoryData.AltarMissing, 3f);
         }
     }
 
@@ -98,14 +96,13 @@ public class AltarPuzzle : MonoBehaviour
     IEnumerator Solve()
     {
         Solved = true;
-        StoryManager.Instance?.Think("Eu lembro de tudo agora.", 3f);
         yield return new WaitForSeconds(1.5f);
 
         // susto ao concluir o puzzle: ela está diante da porta... e se afasta
         if (JumpscareDirector.Instance != null && exitDoor != null && player != null)
         {
             Vector3 spot = exitDoor.transform.position - exitDoor.transform.forward * 0.8f;
-            JumpscareDirector.Instance.Scare(spot, player.position, 0.7f, 8f, 0.2f);
+            JumpscareDirector.Instance.Scare(spot, player.position, 0.7f, 3f, 0.2f);
             yield return new WaitForSeconds(1f);
         }
 

@@ -20,7 +20,7 @@ public class StageDirector : MonoBehaviour
     static readonly Color[] FogColors = { new Color(0.012f, 0.013f, 0.017f), new Color(0.030f, 0.008f, 0.007f), new Color(0.022f, 0.020f, 0.010f), new Color(0.006f, 0.007f, 0.010f), new Color(0.040f, 0.045f, 0.055f) };
     static readonly float[] FogDensity  = { 0.075f, 0.080f, 0.085f, 0.110f, 0.055f };
     static readonly Color[] Ambient   = { new Color(0.045f, 0.045f, 0.055f), new Color(0.060f, 0.030f, 0.028f), new Color(0.050f, 0.048f, 0.030f), new Color(0.025f, 0.027f, 0.035f), new Color(0.070f, 0.072f, 0.080f) };
-    static readonly float[] Drain       = { 1.00f, 1.25f, 1.35f, 1.50f, 0.70f };
+    static readonly float[] Drain       = { 1.00f, 1.10f, 1.15f, 1.25f, 0.60f };
     static readonly float[] Speed       = { 1.00f, 1.05f, 1.00f, 0.82f, 1.00f };
 
     public int Phase { get; private set; }

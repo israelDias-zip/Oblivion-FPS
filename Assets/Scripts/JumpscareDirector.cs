@@ -16,7 +16,7 @@ public class JumpscareDirector : MonoBehaviour
 {
     public static JumpscareDirector Instance { get; private set; }
 
-    [SerializeField] private float defaultSanityLoss = 10f;
+    [SerializeField] private float defaultSanityLoss = 6f;
     [SerializeField] private float defaultMapLoss = 0.3f;
     [SerializeField] private Color flashColor = new Color(0.5f, 0.02f, 0.02f, 0.85f);
 

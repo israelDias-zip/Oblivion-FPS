@@ -33,10 +33,10 @@ public class StoryManager : MonoBehaviour
     [SerializeField] private KeyCode secondaryKey = KeyCode.Q;
 
     [Header("Lembranças")]
-    [Tooltip("Sanidade perdida ao encarar uma lembrança (dói lembrar).")]
-    [SerializeField] private float faceSanityCost = 6f;
-    [Tooltip("Sanidade recuperada ao fugir de uma lembrança (alívio imediato).")]
-    [SerializeField] private float fleeSanityGain = 14f;
+    [Tooltip("Sanidade recuperada ao encarar uma lembrança (lembrar devolve um pedaço de si).")]
+    [SerializeField] private float faceSanityGain = 8f;
+    [Tooltip("Sanidade recuperada ao fugir de uma lembrança (alívio maior, mas apaga o mapa).")]
+    [SerializeField] private float fleeSanityGain = 18f;
     [Tooltip("Quanto do mapa é esquecido ao fugir de uma lembrança (0-1).")]
     [SerializeField] private float fleeMapLoss = 0.6f;
     [SerializeField] private float memoryPanelSeconds = 10f;
@@ -93,13 +93,13 @@ public class StoryManager : MonoBehaviour
         if (!introPlayed)
         {
             introPlayed = true;
-            foreach (var line in StoryData.IntroThoughts) Think(line, 3.2f);
+            foreach (var line in StoryData.IntroThoughts) Think(line, 3f);
         }
 
-        // Painel de lembrança aberto: E fecha (e não interage com nada nesse frame)
+        // Painel aberto: o aviso de fechar fica dentro do próprio painel; E fecha
         if (panelOpen)
         {
-            SetPrompt(StoryData.PromptClose);
+            SetPrompt("");
             if (Input.GetKeyDown(interactKey)) ClosePanel();
             return;
         }
@@ -151,7 +151,7 @@ public class StoryManager : MonoBehaviour
         {
             FacedCount++;
             // Dói lembrar... mas a mente fica mais inteira: o mapa volta.
-            SanitySystem.Instance?.DrainSanity(faceSanityCost);
+            SanitySystem.Instance?.RestoreSanity(faceSanityGain);
             if (map != null) map.RecallAll();
             if (chime != null) sfx.PlayOneShot(chime, 0.4f);
             ShowMemory(stage);
@@ -188,37 +188,60 @@ public class StoryManager : MonoBehaviour
             gc.TriggerEnding(StoryData.EndingEscapeTitle, StoryData.EndingEscapeText);
     }
 
+    // Regras para não poluir a tela:
+    //  - só uma coisa por vez: painel > título de capítulo > pensamento;
+    //  - no máximo 2 pensamentos na fila (os mais antigos são descartados);
+    //  - pensamento repetido é ignorado.
+    private const int MaxQueuedThoughts = 2;
+    private string lastThought;
+    private string pendingChapter;
+    private bool chapterShowing;
+
     /// <summary>Mostra um pensamento do protagonista na parte de baixo da tela.</summary>
     public void Think(string line, float seconds = 3.5f)
     {
-        if (string.IsNullOrEmpty(line)) return;
+        if (string.IsNullOrEmpty(line) || line == lastThought) return;
+        foreach (var q in thoughts) if (q.Key == line) return;
+        while (thoughts.Count >= MaxQueuedThoughts) thoughts.Dequeue();
         thoughts.Enqueue(new KeyValuePair<string, float>(line, seconds));
         if (thoughtRoutine == null && thoughtText != null) thoughtRoutine = StartCoroutine(ThoughtLoop());
     }
 
-    /// <summary>Título de capítulo grande no alto da tela (fases do luto).</summary>
+    /// <summary>Título de capítulo no alto da tela (fases do luto). Espera o painel e o pensamento atual.</summary>
     public void ShowChapter(string title)
     {
         if (chapterGroup == null) return;
-        chapterText.text = title;
-        if (chapterRoutine != null) StopCoroutine(chapterRoutine);
-        chapterRoutine = StartCoroutine(ChapterLoop());
+        pendingChapter = title;
+        if (chapterRoutine == null) chapterRoutine = StartCoroutine(ChapterLoop());
     }
 
     IEnumerator ChapterLoop()
     {
-        yield return Fade(chapterGroup, chapterGroup.alpha, 1f, 1.2f);
-        yield return new WaitForSeconds(3f);
-        yield return Fade(chapterGroup, 1f, 0f, 1.8f);
+        while (panelOpen || panelGroup.alpha > 0.01f || thoughtGroup.alpha > 0.01f) yield return null;
+        chapterShowing = true;
+        chapterText.text = pendingChapter;
+        pendingChapter = null;
+        yield return Fade(chapterGroup, 0f, 1f, 1f);
+        yield return new WaitForSeconds(2.5f);
+        yield return Fade(chapterGroup, 1f, 0f, 1.2f);
+        chapterShowing = false;
         chapterRoutine = null;
+        if (pendingChapter != null) ShowChapter(pendingChapter);
     }
 
     public void ShowMemory(int stage)
     {
+        ShowPanel(StoryData.Roman[stage] + "  ·  " + StoryData.StageNames[stage].ToUpperInvariant(),
+                  StoryData.FragmentTitles[stage], StoryData.FragmentTexts[stage]);
+    }
+
+    /// <summary>Painel central para textos longos (lembranças, inscrições). E fecha.</summary>
+    public void ShowPanel(string header, string title, string body)
+    {
         if (panelGroup == null) return;
-        panelStage.text = StoryData.Roman[stage] + "  ·  " + StoryData.StageNames[stage].ToUpperInvariant();
-        panelTitle.text = StoryData.FragmentTitles[stage];
-        panelBody.text = StoryData.FragmentTexts[stage];
+        panelStage.text = header;
+        panelTitle.text = title;
+        panelBody.text = body;
         if (panelRoutine != null) StopCoroutine(panelRoutine);
         panelRoutine = StartCoroutine(PanelLoop());
     }
@@ -228,13 +251,18 @@ public class StoryManager : MonoBehaviour
     {
         while (thoughts.Count > 0)
         {
+            // espera painel e título saírem da tela
+            while (panelOpen || panelGroup.alpha > 0.01f || chapterShowing) yield return null;
+            if (thoughts.Count == 0) break;
             var t = thoughts.Dequeue();
+            lastThought = t.Key;
             thoughtText.text = "<i>" + t.Key + "</i>";
-            yield return Fade(thoughtGroup, 0f, 1f, 0.5f);
+            yield return Fade(thoughtGroup, 0f, 1f, 0.4f);
             yield return new WaitForSeconds(t.Value);
-            yield return Fade(thoughtGroup, 1f, 0f, 0.6f);
-            yield return new WaitForSeconds(0.25f);
+            yield return Fade(thoughtGroup, 1f, 0f, 0.5f);
+            yield return new WaitForSeconds(0.6f);
         }
+        lastThought = null;
         thoughtRoutine = null;
     }
 
@@ -289,37 +317,42 @@ public class StoryManager : MonoBehaviour
         var dot = NewText("Crosshair", uiRoot, "·", 28, TextAnchor.MiddleCenter, new Color(1f, 1f, 1f, 0.35f));
         Place(dot.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(40f, 40f));
 
-        promptText = NewText("Prompt", uiRoot, "", 24, TextAnchor.MiddleCenter, new Color(0.85f, 0.85f, 0.8f, 0.9f));
-        Place(promptText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 170f), new Vector2(1200f, 40f));
+        // Layout (de baixo para cima): aviso de tecla, pensamento; no centro o
+        // painel; no alto o título do capítulo. Nunca aparecem juntos (ver ThoughtLoop).
+        promptText = NewText("Prompt", uiRoot, "", 20, TextAnchor.MiddleCenter, new Color(0.8f, 0.8f, 0.76f, 0.75f));
+        Place(promptText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 60f), new Vector2(900f, 30f));
 
-        thoughtText = NewText("Thought", uiRoot, "", 30, TextAnchor.MiddleCenter, new Color(0.78f, 0.8f, 0.86f));
-        Place(thoughtText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 110f), new Vector2(1500f, 60f));
+        thoughtText = NewText("Thought", uiRoot, "", 26, TextAnchor.MiddleCenter, new Color(0.78f, 0.8f, 0.86f));
+        Place(thoughtText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 120f), new Vector2(1100f, 50f));
         thoughtGroup = thoughtText.gameObject.AddComponent<CanvasGroup>();
         thoughtGroup.alpha = 0f;
 
         // Título do capítulo (fase do luto)
-        chapterText = NewText("Chapter", uiRoot, "", 58, TextAnchor.MiddleCenter, new Color(0.75f, 0.76f, 0.82f));
-        Place(chapterText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -170f), new Vector2(1400f, 90f));
+        chapterText = NewText("Chapter", uiRoot, "", 44, TextAnchor.MiddleCenter, new Color(0.75f, 0.76f, 0.82f));
+        Place(chapterText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -120f), new Vector2(1000f, 70f));
         chapterGroup = chapterText.gameObject.AddComponent<CanvasGroup>();
         chapterGroup.alpha = 0f;
 
-        // Painel da lembrança
+        // Painel central (lembranças e inscrições)
         var panel = NewRect("MemoryPanel", uiRoot);
-        Place(panel, new Vector2(0.5f, 0.5f), new Vector2(0f, 40f), new Vector2(1100f, 380f));
+        Place(panel, new Vector2(0.5f, 0.5f), new Vector2(0f, 30f), new Vector2(900f, 310f));
         var bg = panel.gameObject.AddComponent<Image>();
-        bg.color = new Color(0.01f, 0.01f, 0.015f, 0.82f);
+        bg.color = new Color(0.01f, 0.01f, 0.015f, 0.85f);
         bg.raycastTarget = false;
         panelGroup = panel.gameObject.AddComponent<CanvasGroup>();
         panelGroup.alpha = 0f;
         panelGroup.blocksRaycasts = false;
 
-        panelStage = NewText("Stage", panel, "", 22, TextAnchor.MiddleCenter, new Color(0.6f, 0.62f, 0.7f));
-        Place(panelStage.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -45f), new Vector2(1000f, 40f));
-        panelTitle = NewText("Title", panel, "", 46, TextAnchor.MiddleCenter, new Color(0.9f, 0.9f, 0.95f));
-        Place(panelTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -105f), new Vector2(1000f, 70f));
-        panelBody = NewText("Body", panel, "", 30, TextAnchor.UpperCenter, new Color(0.8f, 0.8f, 0.82f));
+        panelStage = NewText("Stage", panel, "", 18, TextAnchor.MiddleCenter, new Color(0.55f, 0.57f, 0.65f));
+        Place(panelStage.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -30f), new Vector2(820f, 30f));
+        panelTitle = NewText("Title", panel, "", 36, TextAnchor.MiddleCenter, new Color(0.9f, 0.9f, 0.95f));
+        Place(panelTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -72f), new Vector2(820f, 50f));
+        panelBody = NewText("Body", panel, "", 24, TextAnchor.UpperCenter, new Color(0.8f, 0.8f, 0.82f));
         panelBody.fontStyle = FontStyle.Italic;
-        Place(panelBody.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -250f), new Vector2(980f, 180f));
+        panelBody.lineSpacing = 1.15f;
+        Place(panelBody.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -128f), new Vector2(800f, 130f));
+        var hint = NewText("Hint", panel, StoryData.PromptClose, 16, TextAnchor.MiddleCenter, new Color(0.6f, 0.6f, 0.6f, 0.8f));
+        Place(hint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 22f), new Vector2(400f, 24f));
     }
 
     Text NewText(string name, Transform parent, string text, int size, TextAnchor anchor, Color color)

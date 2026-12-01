@@ -15,7 +15,7 @@ public class SanitySystem : MonoBehaviour
     [Header("Sanidade")]
     [SerializeField, Range(0f, 100f)] private float maxSanity       = 100f;
     [SerializeField, Range(0f, 100f)] private float startingSanity  = 100f;
-    [SerializeField] private float passiveDrainPerSecond = 0.4f; // 100/0.4 = 250s base (~4min)
+    [SerializeField] private float passiveDrainPerSecond = 0.085f; // 100/0.085 ≈ 20 min só com o tempo
 
     [Header("Thresholds (%)")]
     [SerializeField] private float lowSanityThreshold    = 40f;  // começa efeitos visuais leves

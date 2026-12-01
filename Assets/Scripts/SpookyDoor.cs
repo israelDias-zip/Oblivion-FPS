@@ -16,7 +16,7 @@ public class SpookyDoor : MonoBehaviour, IInteractable
     [Header("Susto")]
     [SerializeField] private bool scare;
     [SerializeField] private float scareDelay = 0.35f;
-    [SerializeField] private float scareSanity = 10f;
+    [SerializeField] private float scareSanity = 6f;
 
     [Header("Tranca")]
     [SerializeField] private bool locked;
@@ -24,7 +24,7 @@ public class SpookyDoor : MonoBehaviour, IInteractable
 
     private bool open, busy;
 
-    public string Prompt => locked ? "[E] Tentar abrir" : "[E] Abrir a porta";
+    public string Prompt => locked ? "E  Tentar abrir" : "E  Abrir";
     public bool CanInteract => !open && !busy;
     public bool IsOpen => open;
 
@@ -105,7 +105,6 @@ public class SpookyDoor : MonoBehaviour, IInteractable
             Vector3 away = transform.forward * side; // side = lado oposto ao jogador
             Vector3 spot = JumpscareDirector.FreeSpot(transform.position, away, 1.4f);
             JumpscareDirector.Instance.Scare(spot, player.transform.position, 0.5f, scareSanity, 0.35f);
-            StoryManager.Instance?.Think("NÃO. Não, não, não...", 2.5f);
         }
     }
 

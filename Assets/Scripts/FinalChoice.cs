@@ -41,7 +41,6 @@ public class FinalChoice : MonoBehaviour, IInteractable
         decided = true;
         if (!secondary)
         {
-            StoryManager.Instance?.Think("Eu sigo em frente.", 2f);
             if (exit != null) exit.Leave();
             else StoryManager.Instance?.FinishGame(false);
         }

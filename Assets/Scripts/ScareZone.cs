@@ -17,7 +17,7 @@ public class ScareZone : MonoBehaviour
 
     [SerializeField] private Kind kind = Kind.Blackout;
     [SerializeField] private float blackoutSeconds = 5f;
-    [SerializeField] private float sanityLoss = 8f;
+    [SerializeField] private float sanityLoss = 5f;
     [SerializeField] private float lookWindow = 4f;
 
     private bool fired;
