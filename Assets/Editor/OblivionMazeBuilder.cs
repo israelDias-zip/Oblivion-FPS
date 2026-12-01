@@ -468,6 +468,12 @@ public static class OblivionMazeBuilder
         // velas em ordem embaralhada (fixa), para a posição não entregar a resposta
         int[] order = { 3, 0, 4, 1, 2 };
         var candles = new AltarCandle[StoryData.StageCount];
+        // área da sala: dispara a inscrição e a pressão extra na sanidade.
+        // Precisa existir ANTES do AltarPuzzle (RequireComponent criaria um colisor sólido).
+        var zone = altarGO.AddComponent<BoxCollider>();
+        zone.isTrigger = true;
+        zone.center = new Vector3(0f, 1.5f, Cell / 2f - 0.45f);
+        zone.size = new Vector3(Cell * 0.95f, 3f, Cell * 0.95f);
         var puzzle = altarGO.AddComponent<AltarPuzzle>();
         for (int i = 0; i < order.Length; i++)
         {
@@ -503,12 +509,6 @@ public static class OblivionMazeBuilder
             EditorUtility.SetDirty(ac);
             candles[i] = ac;
         }
-
-        // área da sala: dispara a inscrição e a pressão extra na sanidade
-        var zone = altarGO.AddComponent<BoxCollider>();
-        zone.isTrigger = true;
-        zone.center = new Vector3(0f, 1.5f, Cell / 2f - 0.45f);
-        zone.size = new Vector3(Cell * 0.95f, 3f, Cell * 0.95f);
 
         puzzle.Setup(candles, exitDoor);
         EditorUtility.SetDirty(puzzle);
@@ -734,6 +734,7 @@ public static class OblivionMazeBuilder
         var story = new GameObject("Story");
         story.AddComponent<StoryManager>();
         story.AddComponent<JumpscareDirector>();
+        story.AddComponent<StageDirector>();
 
         // Distância a pé (BFS) a partir do início
         var dist = new int[Rows, Cols];

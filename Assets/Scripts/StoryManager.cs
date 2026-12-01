@@ -53,8 +53,9 @@ public class StoryManager : MonoBehaviour
 
     // UI
     private RectTransform uiRoot;
-    private Text promptText, thoughtText, panelStage, panelTitle, panelBody, panelHint;
-    private CanvasGroup thoughtGroup, panelGroup;
+    private Text promptText, thoughtText, panelStage, panelTitle, panelBody, chapterText;
+    private CanvasGroup thoughtGroup, panelGroup, chapterGroup;
+    private Coroutine chapterRoutine;
     private Font font;
 
     private Camera cam;
@@ -195,6 +196,23 @@ public class StoryManager : MonoBehaviour
         if (thoughtRoutine == null && thoughtText != null) thoughtRoutine = StartCoroutine(ThoughtLoop());
     }
 
+    /// <summary>Título de capítulo grande no alto da tela (fases do luto).</summary>
+    public void ShowChapter(string title)
+    {
+        if (chapterGroup == null) return;
+        chapterText.text = title;
+        if (chapterRoutine != null) StopCoroutine(chapterRoutine);
+        chapterRoutine = StartCoroutine(ChapterLoop());
+    }
+
+    IEnumerator ChapterLoop()
+    {
+        yield return Fade(chapterGroup, chapterGroup.alpha, 1f, 1.2f);
+        yield return new WaitForSeconds(3f);
+        yield return Fade(chapterGroup, 1f, 0f, 1.8f);
+        chapterRoutine = null;
+    }
+
     public void ShowMemory(int stage)
     {
         if (panelGroup == null) return;
@@ -278,6 +296,12 @@ public class StoryManager : MonoBehaviour
         Place(thoughtText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 110f), new Vector2(1500f, 60f));
         thoughtGroup = thoughtText.gameObject.AddComponent<CanvasGroup>();
         thoughtGroup.alpha = 0f;
+
+        // Título do capítulo (fase do luto)
+        chapterText = NewText("Chapter", uiRoot, "", 58, TextAnchor.MiddleCenter, new Color(0.75f, 0.76f, 0.82f));
+        Place(chapterText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, -170f), new Vector2(1400f, 90f));
+        chapterGroup = chapterText.gameObject.AddComponent<CanvasGroup>();
+        chapterGroup.alpha = 0f;
 
         // Painel da lembrança
         var panel = NewRect("MemoryPanel", uiRoot);

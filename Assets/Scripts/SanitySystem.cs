@@ -25,6 +25,9 @@ public class SanitySystem : MonoBehaviour
     private float currentSanity;
     private bool isDead = false;
 
+    /// <summary>Multiplica a perda passiva (as fases do luto mudam o ritmo).</summary>
+    public float DrainMultiplier { get; set; } = 1f;
+
     // ── Eventos ──────────────────────────────────────────────────────────
     [Header("Eventos")]
     public UnityEvent<float> OnSanityChanged;       // 0-1 normalizado
@@ -50,7 +53,7 @@ public class SanitySystem : MonoBehaviour
         if (isDead) return;
         if (GameController.Instance != null && GameController.Instance.State != GameController.GameState.Playing) return;
 
-        DrainSanity(passiveDrainPerSecond * Time.deltaTime);
+        DrainSanity(passiveDrainPerSecond * DrainMultiplier * Time.deltaTime);
     }
 
     // ─── API Pública ─────────────────────────────────────────────────────

@@ -56,7 +56,7 @@ public class PlayerController : MonoBehaviour
         Vector3 inputDir = (transform.right * h + transform.forward * v);
         inputDir = Vector3.ClampMagnitude(inputDir, 1f);
 
-        float speed = sprinting ? sprintSpeed : walkSpeed;
+        float speed = (sprinting ? sprintSpeed : walkSpeed) * SpeedMultiplier;
         Vector3 horizontalMove = inputDir * speed;
 
         // Gravidade simples (mantém o CharacterController "grudado" no chão)
@@ -93,5 +93,7 @@ public class PlayerController : MonoBehaviour
 
     // ── Público ──────────────────────────────────────────────────────────
     public void SetWalkSpeed(float speed) => walkSpeed = speed;
+    /// <summary>Multiplica andar e correr (ex.: a fase Depressão deixa o passo pesado).</summary>
+    public float SpeedMultiplier { get; set; } = 1f;
     public bool IsGrounded => controller.isGrounded;
 }

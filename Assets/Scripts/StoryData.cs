@@ -65,6 +65,17 @@ public static class StoryData
         "Ainda não estou pronto."
     };
 
+    // ── Fases do luto (mudam a cada lembrança resolvida) ─────────────────
+    /// <summary>Pensamento ao entrar em cada fase (a fase 0 usa a abertura).</summary>
+    public static readonly string[] PhaseThoughts =
+    {
+        "",
+        "Isso não é justo. NÃO É JUSTO.",
+        "Se eu achar a saída, talvez eu ainda possa consertar.",
+        "Para que sair? Não tem ninguém me esperando lá fora.",
+        "Dói. Mas eu ainda consigo respirar."
+    };
+
     // ── Abertura (sala central) ──────────────────────────────────────────
     public static readonly string[] IntroThoughts =
     {
