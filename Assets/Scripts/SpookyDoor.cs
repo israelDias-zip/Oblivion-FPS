@@ -105,6 +105,7 @@ public class SpookyDoor : MonoBehaviour, IInteractable
             Vector3 away = transform.forward * side; // side = lado oposto ao jogador
             Vector3 spot = JumpscareDirector.FreeSpot(transform.position, away, 1.4f);
             JumpscareDirector.Instance.Scare(spot, player.transform.position, 0.5f, scareSanity, 0.35f);
+            StoryManager.Instance?.Think("NÃO. Não, não, não...", 2.5f);
         }
     }
 

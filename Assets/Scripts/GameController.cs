@@ -6,7 +6,7 @@ public class GameController : MonoBehaviour
 {
     public static GameController Instance { get; private set; }
 
-    public enum GameState { MainMenu, Playing, Won, GameOver }
+    public enum GameState { MainMenu, Playing, Paused, Won, GameOver }
     public GameState State { get; private set; } = GameState.MainMenu;
 
     [Header("Painel Principal (Menu Inicial + Game Over)")]
@@ -90,6 +90,24 @@ public class GameController : MonoBehaviour
         Debug.Log("[Oblivion] Jogo iniciado!");
     }
 
+    // ── Pausa (Esc) ──────────────────────────────────────────────────────
+    public bool Pause()
+    {
+        if (State != GameState.Playing) return false;
+        State = GameState.Paused;
+        Time.timeScale = 0f;
+        AudioListener.pause = true;
+        return true;
+    }
+
+    public void Resume()
+    {
+        if (State != GameState.Paused) return;
+        State = GameState.Playing;
+        Time.timeScale = 1f;
+        AudioListener.pause = false;
+    }
+
     // ── Vitória ───────────────────────────────────────────────────────────
     public void TriggerWin()
     {
@@ -131,12 +149,14 @@ public class GameController : MonoBehaviour
     public void RestartGame()
     {
         Time.timeScale = 1f;
+        AudioListener.pause = false;
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
     }
 
     public void QuitGame()
     {
         Time.timeScale = 1f;
+        AudioListener.pause = false;
 #if UNITY_EDITOR
         UnityEditor.EditorApplication.isPlaying = false;
 #else

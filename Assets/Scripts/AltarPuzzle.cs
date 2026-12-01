@@ -45,6 +45,7 @@ public class AltarPuzzle : MonoBehaviour
             introduced = true;
             var sm = StoryManager.Instance;
             if (sm == null) return;
+            sm.Think("Cinco velas. Uma porta que não abre.", 3f);
             sm.ShowPanel(StoryData.AltarHeader, StoryData.AltarTitle, StoryData.AltarText);
             if (sm.CollectedCount < StoryData.StageCount)
                 sm.Think(StoryData.AltarMissing, 3f);
@@ -106,6 +107,7 @@ public class AltarPuzzle : MonoBehaviour
             yield return new WaitForSeconds(1f);
         }
 
+        StoryManager.Instance?.Think("Eu lembro de tudo agora.", 3f);
         if (exitDoor != null) exitDoor.ForceOpen();
         StoryManager.Instance?.Think("A porta... está aberta.", 3f);
         OnSolved?.Invoke();

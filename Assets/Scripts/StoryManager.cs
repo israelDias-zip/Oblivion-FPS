@@ -190,9 +190,9 @@ public class StoryManager : MonoBehaviour
 
     // Regras para não poluir a tela:
     //  - só uma coisa por vez: painel > título de capítulo > pensamento;
-    //  - no máximo 2 pensamentos na fila (os mais antigos são descartados);
+    //  - os pensamentos entram numa fila e aparecem um depois do outro;
     //  - pensamento repetido é ignorado.
-    private const int MaxQueuedThoughts = 2;
+    private const int MaxQueuedThoughts = 8;
     private string lastThought;
     private string pendingChapter;
     private bool chapterShowing;

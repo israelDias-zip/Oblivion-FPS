@@ -79,7 +79,8 @@ public static class StoryData
     // ── Abertura (sala central) ──────────────────────────────────────────
     public static readonly string[] IntroThoughts =
     {
-        "Onde... eu estou? Por que duas cadeiras?",
+        "Onde... eu estou?",
+        "Duas cadeiras. Por que tem duas cadeiras?",
         "Preciso sair daqui antes que eu me esqueça de mim."
     };
 
@@ -89,7 +90,7 @@ public static class StoryData
     public const string AltarText =
         "Primeiro eu neguei. Depois odiei. Depois implorei.\n" +
         "Depois afundei. Só então...";
-    public const string AltarMissing = "Ainda faltam lembranças.";
+    public const string AltarMissing = "Ainda faltam lembranças. Eu preciso encontrar todas.";
 
     // ── Decisão final e finais ───────────────────────────────────────────
     /// <summary>Quantas lembranças encaradas (de 5) para o final verdadeiro.</summary>
@@ -99,7 +100,8 @@ public static class StoryData
 
     public static readonly string[] ThresholdThoughts =
     {
-        "Atravessar não é esquecer você."
+        "Se eu atravessar, deixo tudo isso para trás.",
+        "Mas não preciso deixar você."
     };
 
     public const string EndingTrueTitle = "ACEITAÇÃO";
@@ -120,4 +122,26 @@ public static class StoryData
     // ── Avisos ───────────────────────────────────────────────────────────
     public const string PromptFragment = "E  Encarar      Q  Deixar para lá";
     public const string PromptClose = "E  fechar";
+
+    // ── Estúdio, controles e créditos (edital: IA e ativos registrados nos créditos) ──
+    public const string StudioName = "HARPIA STUDIO";
+    public const string StudioFooter = "Harpia Studio  ·  2026  ·  harpiastudio.com.br";
+    public const string ControlsLine =
+        "WASD mover   ·   Shift correr   ·   Mouse olhar   ·   F lanterna   ·   Tab mapa   ·   E / Q interagir   ·   Esc pausa";
+
+    public const string CreditsText =
+        "<size=64><b>OBLIVION</b></size>\n" +
+        "<size=26>um jogo da Harpia Studio</size>\n\n" +
+        "<b>EQUIPE</b>\n" +
+        "Valcio   ·   Carlos   ·   João Paulo   ·   Israel   ·   Lucas\n\n" +
+        "<b>FERRAMENTAS</b>\n" +
+        "Unity 2022.3 LTS (Built-in Render Pipeline)   ·   C#   ·   Git e GitHub (Git LFS)\n\n" +
+        "<b>ARTE 3D E ÁUDIO</b>\n" +
+        "Labirinto, móveis, objetos e texturas gerados por código no editor.\n" +
+        "Ambiência e efeitos sonoros sintetizados em tempo real (sem arquivos de áudio).\n" +
+        "Fonte: LegacyRuntime (Unity).\n\n" +
+        "<b>INTELIGÊNCIA ARTIFICIAL</b>\n" +
+        "Claude (Anthropic): apoio em programação C#, depuração, geração procedural\n" +
+        "de malhas, texturas e sons, e revisão de textos. Todo o material foi revisado pela equipe.\n\n" +
+        "<size=22><i>Obrigado por jogar. Universidade Alfredo Nasser (UNIFAN), Jogos Digitais II, 2026.</i></size>";
 }

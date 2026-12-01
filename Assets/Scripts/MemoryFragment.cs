@@ -47,11 +47,12 @@ public class MemoryFragment : MonoBehaviour, IInteractable
         if (glow != null)
             glow.intensity = baseIntensity * (0.7f + 0.3f * Mathf.PerlinNoise(t * 1.7f, stage * 3.1f));
 
-        // perto da lembrança: um sussurro (som, sem texto, para não poluir a tela)
+        // perto da lembrança: um sussurro e um pensamento
         if (!noticed && player != null && (player.position - transform.position).sqrMagnitude < noticeDistance * noticeDistance)
         {
             noticed = true;
             ProceduralAmbience.Instance?.PlaySfx(ProceduralAmbience.Sfx.Whisper, transform.position + Vector3.up * 1.2f, 0.5f, 1.15f);
+            StoryManager.Instance?.Think("Isso... eu conheço isso.", 2.5f);
         }
     }
 
