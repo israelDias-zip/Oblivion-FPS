@@ -118,10 +118,26 @@ public class ProceduralAmbience : MonoBehaviour
     }
 
     // ── API pública ──────────────────────────────────────────────────────
+    public enum Sfx { Drip, Knock, Creak, Whisper, Sting }
+
     public void PlaySting(Vector3 position)
     {
         stingSource.transform.position = position;
         stingSource.PlayOneShot(sting, stingVolume);
+    }
+
+    /// <summary>Toca um dos sons gerados num ponto do mundo (portas, sustos, eventos da história).</summary>
+    public void PlaySfx(Sfx kind, Vector3 position, float volume = 1f, float pitch = 1f)
+    {
+        if (kind == Sfx.Sting) { PlaySting(position); return; }
+        AudioClip clip = kind == Sfx.Drip ? drip : kind == Sfx.Knock ? knock : kind == Sfx.Creak ? creak : whisper;
+        var src = pool[poolIndex];
+        poolIndex = (poolIndex + 1) % pool.Length;
+        src.transform.position = position;
+        src.pitch = pitch;
+        src.clip = clip;
+        src.volume = eventVolume * volume;
+        src.Play();
     }
 
     /// <summary>Zumbido etéreo em loop (usado pela luz da saída).</summary>

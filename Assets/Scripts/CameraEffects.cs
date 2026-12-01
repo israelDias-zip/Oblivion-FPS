@@ -38,6 +38,18 @@ public class CameraEffects : MonoBehaviour
     /// <summary>Deslocamento de shake, controlado externamente (ex.: SanityHUD).</summary>
     public Vector3 ShakeOffset { get; set; } = Vector3.zero;
 
+    private float kickAmount, kickTime, kickDuration;
+
+    /// <summary>Tranco curto na câmera (sustos). Soma por cima do ShakeOffset do SanityHUD.</summary>
+    public void Kick(float amount, float duration)
+    {
+        kickAmount = Mathf.Max(kickAmount * (1f - KickProgress()), amount);
+        kickDuration = Mathf.Max(0.05f, duration);
+        kickTime = 0f;
+    }
+
+    float KickProgress() => kickDuration > 0f ? Mathf.Clamp01(kickTime / kickDuration) : 1f;
+
     private Vector3 restLocalPos;
     private float bobTimer;
 
@@ -82,7 +94,16 @@ public class CameraEffects : MonoBehaviour
             }
         }
 
-        Vector3 desired = restLocalPos + bobOffset + ShakeOffset;
+        Vector3 kick = Vector3.zero;
+        if (kickAmount > 0f)
+        {
+            kickTime += Time.deltaTime;
+            float k = 1f - KickProgress();
+            kick = (Vector3)Random.insideUnitCircle * kickAmount * k * k;
+            if (k <= 0f) kickAmount = 0f;
+        }
+
+        Vector3 desired = restLocalPos + bobOffset + ShakeOffset + kick;
         if (preventClipping && transform.parent != null)
             desired = ResolveClipping(desired);
 

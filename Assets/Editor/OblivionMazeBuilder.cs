@@ -636,7 +636,9 @@ public static class OblivionMazeBuilder
     /// </summary>
     static void BuildStory(char[,] map, Mats mats, Transform root, StringBuilder sb)
     {
-        new GameObject("Story").AddComponent<StoryManager>();
+        var story = new GameObject("Story");
+        story.AddComponent<StoryManager>();
+        story.AddComponent<JumpscareDirector>();
 
         // Distância a pé (BFS) a partir do início
         var dist = new int[Rows, Cols];
@@ -680,7 +682,92 @@ public static class OblivionMazeBuilder
         sb.AppendLine("• " + chosen.Count + " lembranças (estágios do luto) espalhadas pelos becos");
         if (chosen.Count < StoryData.StageCount)
             sb.AppendLine("  ⚠ Só havia " + deadEnds.Count + " becos: faltam lembranças!");
+
+        BuildDoorsAndScares(map, chosen, mats, root, sb);
     }
+
+    // Estágios cuja porta esconde um susto (Raiva e Depressão)
+    static readonly int[] ScareDoorStages = { 1, 3 };
+    // Células com eventos de terror ao entrar
+    static readonly int[,] ScareZones = { { 1, 3, (int)ScareZone.Kind.BehindYou }, { 9, 9, (int)ScareZone.Kind.Blackout } };
+    const float DoorW = 1.6f, DoorH = 2.6f, FrameT = 0.3f;
+
+    /// <summary>
+    /// Uma porta na entrada de cada beco com lembrança (vira uma "sala") e
+    /// zonas que disparam sustos quando o jogador passa.
+    /// </summary>
+    static void BuildDoorsAndScares(char[,] map, List<Vector2Int> rooms, Mats mats, Transform root, StringBuilder sb)
+    {
+        var doorsRoot = new GameObject("Doors").transform;
+        doorsRoot.SetParent(root, false);
+        var frames = new MeshBuilder(1);
+        int scares = 0;
+
+        for (int i = 0; i < rooms.Count; i++)
+        {
+            var cell = rooms[i];
+            int open = 0;
+            for (int d = 0; d < 4; d++) if (IsOpen(map, cell.x + DR[d], cell.y + DC[d])) open = d;
+            Vector3 a = CellPos(cell.x, cell.y), b = CellPos(cell.x + DR[open], cell.y + DC[open]);
+            Vector3 center = (a + b) / 2f;
+            Vector3 fwd = -DV[open];                       // do corredor para dentro da sala
+            Vector3 right = Vector3.Cross(Vector3.up, fwd); // ao longo do batente
+
+            // Batente: duas paredes laterais + verga sobre o vão
+            float side = (Cell - DoorW) / 2f;
+            Vector3 sideSize = Abs(right * side + Vector3.up * WallH + fwd * FrameT);
+            frames.Box(0, center + right * (DoorW / 2f + side / 2f) + Vector3.up * (WallH / 2f), sideSize);
+            frames.Box(0, center - right * (DoorW / 2f + side / 2f) + Vector3.up * (WallH / 2f), sideSize);
+            frames.Box(0, center + Vector3.up * ((DoorH + WallH) / 2f), Abs(right * DoorW + Vector3.up * (WallH - DoorH) + fwd * FrameT));
+
+            var door = new GameObject("Door_" + StoryData.StageNames[i]);
+            door.transform.SetParent(doorsRoot, false);
+            door.transform.position = center;
+            door.transform.rotation = Quaternion.LookRotation(fwd);
+
+            var pivot = new GameObject("Pivot").transform;
+            pivot.SetParent(door.transform, false);
+            pivot.localPosition = new Vector3(DoorW / 2f, 0f, 0f);
+            var leaf = Prim(PrimitiveType.Cube, "Leaf", pivot, new Vector3(-DoorW / 2f, DoorH / 2f, 0f),
+                new Vector3(DoorW - 0.04f, DoorH - 0.04f, 0.08f), mats.wood);
+            leaf.AddComponent<BoxCollider>();
+            Prim(PrimitiveType.Cube, "Band", pivot, new Vector3(-DoorW / 2f, 0.5f, 0f), new Vector3(DoorW - 0.02f, 0.07f, 0.1f), mats.iron);
+            Prim(PrimitiveType.Cube, "Band", pivot, new Vector3(-DoorW / 2f, DoorH - 0.5f, 0f), new Vector3(DoorW - 0.02f, 0.07f, 0.1f), mats.iron);
+            Prim(PrimitiveType.Sphere, "Knob", pivot, new Vector3(-DoorW + 0.18f, 1.1f, -0.07f), Vector3.one * 0.07f, mats.iron);
+            Prim(PrimitiveType.Sphere, "Knob", pivot, new Vector3(-DoorW + 0.18f, 1.1f, 0.07f), Vector3.one * 0.07f, mats.iron);
+
+            bool scare = System.Array.IndexOf(ScareDoorStages, i) >= 0;
+            if (scare) scares++;
+            var sd = door.AddComponent<SpookyDoor>();
+            sd.Setup(pivot, scare, false);
+            EditorUtility.SetDirty(sd);
+        }
+
+        if (rooms.Count > 0)
+            MakeMeshObject("DoorFrames", doorsRoot, SaveMesh(frames.ToMesh("Maze_DoorFrames"), "Maze_DoorFrames"),
+                new[] { mats.frame }, true);
+
+        int zones = 0;
+        for (int z = 0; z < ScareZones.GetLength(0); z++)
+        {
+            int r = ScareZones[z, 0], c = ScareZones[z, 1];
+            if (!IsOpen(map, r, c)) continue;
+            var go = new GameObject("ScareZone_" + (ScareZone.Kind)ScareZones[z, 2]);
+            go.transform.SetParent(root, false);
+            go.transform.position = CellPos(r, c) + Vector3.up * 1.2f;
+            var box = go.AddComponent<BoxCollider>();
+            box.isTrigger = true;
+            box.size = new Vector3(Cell * 0.7f, 2.4f, Cell * 0.7f);
+            var sz = go.AddComponent<ScareZone>();
+            sz.Setup((ScareZone.Kind)ScareZones[z, 2]);
+            EditorUtility.SetDirty(sz);
+            zones++;
+        }
+
+        sb.AppendLine("• " + rooms.Count + " portas nas salas das lembranças (" + scares + " com susto) e " + zones + " zonas de terror");
+    }
+
+    static Vector3 Abs(Vector3 v) => new Vector3(Mathf.Abs(v.x), Mathf.Abs(v.y), Mathf.Abs(v.z));
 
     static void MakeFragment(Transform parent, char[,] map, Vector2Int cell, int stage, Mats mats)
     {
