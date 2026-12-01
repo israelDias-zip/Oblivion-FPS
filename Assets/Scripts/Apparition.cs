@@ -108,6 +108,9 @@ public class Apparition : MonoBehaviour
         SetVisible(false);
         ProceduralAmbience.Instance?.PlaySting(transform.position + Vector3.up * 1.6f);
         SanitySystem.Instance?.DrainSanity(sanityDrain);
+        // o susto arranca pedaços da memória do mapa
+        var map = FindObjectOfType<MiniMap>();
+        if (map != null) map.ShatterMemory(0.35f);
         respawnAt = Time.time + Random.Range(respawnDelay.x, respawnDelay.y);
     }
 

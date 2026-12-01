@@ -40,11 +40,24 @@ public class MiniMap : MonoBehaviour
     [SerializeField] private bool glitchOnLowSanity = true;
     [SerializeField, Range(0f, 1f)] private float glitchBelow = 0.3f;
 
+    [Header("Esquecimento (quanto menos sanidade, menos memória)")]
+    [Tooltip("As áreas visitadas vão se apagando do mapa enquanto o jogador está longe delas.")]
+    [SerializeField] private bool forgetOverTime = true;
+    [Tooltip("Segundos que uma área fica na memória com sanidade cheia.")]
+    [SerializeField] private float memorySecondsAtFullSanity = 140f;
+    [Tooltip("Segundos que uma área fica na memória com sanidade quase zero.")]
+    [SerializeField] private float memorySecondsAtZeroSanity = 10f;
+    [Tooltip("Abaixo desta memória (0-1) a célula começa a tremeluzir antes de sumir.")]
+    [SerializeField, Range(0f, 1f)] private float fadeStart = 0.35f;
+    [SerializeField] private float forgetTick = 0.2f;
+
     private const int Ppc = 16; // pixels de textura por célula
 
     private int rows, cols;
     private char[,] grid;
-    private bool[,] revealed;
+    private float[,] memory;          // 0 = nunca visto/esquecido, 1 = lembrança fresca
+    private Color32[] pixels;
+    private float forgetTimer;
     private Texture2D tex;
     private float cellPx;
 
@@ -105,6 +118,16 @@ public class MiniMap : MonoBehaviour
         float yaw = rotateWithPlayer ? player.eulerAngles.y : 0f;
         rotator.localEulerAngles = new Vector3(0f, 0f, yaw);
 
+        if (forgetOverTime && revealOnlyExplored)
+        {
+            forgetTimer -= Time.deltaTime;
+            if (forgetTimer <= 0f)
+            {
+                Forget(forgetTick - forgetTimer, pr, pc);
+                forgetTimer = forgetTick;
+            }
+        }
+
         ApplyGlitch();
     }
 
@@ -117,13 +140,80 @@ public class MiniMap : MonoBehaviour
             for (int dc = -revealRadius; dc <= revealRadius; dc++)
             {
                 int r = pr + dr, c = pc + dc;
-                if (r < 0 || r >= rows || c < 0 || c >= cols || revealed[r, c]) continue;
-                revealed[r, c] = true;
+                if (r < 0 || r >= rows || c < 0 || c >= cols || memory[r, c] >= 1f) continue;
+                memory[r, c] = 1f;
                 PaintCell(r, c);
                 changed = true;
             }
         }
-        if (changed) tex.Apply(false);
+        if (changed) ApplyTexture();
+    }
+
+    // ── Esquecimento ─────────────────────────────────────────────────────
+    /// <summary>
+    /// Tira um pouco de memória de cada área longe do jogador. A velocidade
+    /// depende da sanidade: com a mente sã o mapa dura minutos; perto do
+    /// colapso, segundos. Áreas quase esquecidas tremeluzem antes de sumir.
+    /// </summary>
+    void Forget(float dt, int pr, int pc)
+    {
+        float sanity = SanitySystem.Instance != null ? SanitySystem.Instance.GetSanityNormalized() : 1f;
+        float seconds = Mathf.Lerp(memorySecondsAtZeroSanity, memorySecondsAtFullSanity, sanity * sanity);
+        float loss = dt / Mathf.Max(0.5f, seconds);
+
+        bool changed = false;
+        for (int r = 0; r < rows; r++)
+        {
+            for (int c = 0; c < cols; c++)
+            {
+                if (memory[r, c] <= 0f) continue;
+                if (Mathf.Abs(r - pr) <= revealRadius && Mathf.Abs(c - pc) <= revealRadius)
+                {
+                    if (memory[r, c] < 1f) { memory[r, c] = 1f; PaintCell(r, c); changed = true; }
+                    continue;
+                }
+                // cada célula esquece num ritmo um pouco diferente: o mapa se desfaz em pedaços
+                float jitter = 0.6f + 0.8f * Hash(r, c);
+                memory[r, c] = Mathf.Max(0f, memory[r, c] - loss * jitter);
+                PaintCell(r, c);
+                changed = true;
+            }
+        }
+        if (changed) ApplyTexture();
+    }
+
+    static float Hash(int r, int c)
+    {
+        uint h = (uint)(r * 73856093 ^ c * 19349663);
+        h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15;
+        return (h & 0xffff) / 65535f;
+    }
+
+    void ApplyTexture()
+    {
+        tex.SetPixels32(pixels);
+        tex.Apply(false);
+    }
+
+    /// <summary>Memória (0-1) de uma célula. Útil para outros sistemas.</summary>
+    public float GetMemory(int r, int c) =>
+        (memory != null && r >= 0 && r < rows && c >= 0 && c < cols) ? memory[r, c] : 0f;
+
+    /// <summary>Apaga de uma vez a memória de tudo que está longe do jogador (jumpscares, eventos).</summary>
+    public void ShatterMemory(float amount)
+    {
+        if (memory == null || player == null) return;
+        int pr, pc;
+        PlayerCell(out pr, out pc);
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                if (memory[r, c] <= 0f) continue;
+                if (Mathf.Abs(r - pr) <= revealRadius && Mathf.Abs(c - pc) <= revealRadius) continue;
+                memory[r, c] = Mathf.Max(0f, memory[r, c] - amount * (0.5f + Hash(c, r)));
+                PaintCell(r, c);
+            }
+        ApplyTexture();
     }
 
     void PlayerCell(out int r, out int c)
@@ -167,7 +257,7 @@ public class MiniMap : MonoBehaviour
         rows = mazeRows.Length;
         cols = mazeRows[0].Length;
         grid = new char[rows, cols];
-        revealed = new bool[rows, cols];
+        memory = new float[rows, cols];
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols; c++)
                 grid[r, c] = c < mazeRows[r].Length ? mazeRows[r][c] : '#';
@@ -180,29 +270,40 @@ public class MiniMap : MonoBehaviour
         tex.filterMode = FilterMode.Bilinear;
         tex.wrapMode = TextureWrapMode.Clamp;
 
-        var clear = new Color[tex.width * tex.height];
-        tex.SetPixels(clear);
+        pixels = new Color32[tex.width * tex.height];
 
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols; c++)
             {
-                if (!revealOnlyExplored) revealed[r, c] = true;
+                if (!revealOnlyExplored) memory[r, c] = 1f;
                 PaintCell(r, c);
             }
-        tex.Apply(false);
+        ApplyTexture();
     }
 
     void PaintCell(int r, int c)
     {
+        float m = memory[r, c];
         Color col = Color.clear;
-        if (revealed[r, c])
+        if (m > 0f)
         {
             char ch = grid[r, c];
             col = ch == '#' ? wallColor : (ch == 'E' ? exitColor : floorColor);
+
+            // lembrança se apagando: escurece, perde cor e tremeluze antes de sumir
+            float fade = Mathf.Clamp01(m / Mathf.Max(0.01f, fadeStart));
+            if (fade < 1f)
+            {
+                float gray = col.grayscale;
+                col = Color.Lerp(new Color(gray, gray, gray, col.a) * 0.6f, col, fade);
+                col.a *= fade * (0.55f + 0.45f * Random.value);
+            }
         }
 
         int x0 = c * Ppc;
         int y0 = (rows - 1 - r) * Ppc; // linha 0 do mapa = topo da textura
+        int w = cols * Ppc;
+        float erode = 1f - Mathf.Clamp01(m / Mathf.Max(0.01f, fadeStart)); // 0 = inteira, 1 = esquecida
         for (int y = 0; y < Ppc; y++)
         {
             for (int x = 0; x < Ppc; x++)
@@ -211,7 +312,9 @@ public class MiniMap : MonoBehaviour
                 // bordinha escura nas paredes: fica com cara de pedra
                 if (grid[r, c] == '#' && col.a > 0f && (x == 0 || y == 0 || x == Ppc - 1 || y == Ppc - 1))
                     px = col * 0.7f;
-                tex.SetPixel(x0 + x, y0 + y, px);
+                // pixels somem aos poucos: a lembrança "esfarela" em vez de só ficar transparente
+                if (erode > 0f && Hash(x0 + x, y0 + y) < erode) px.a = 0f;
+                pixels[(y0 + y) * w + x0 + x] = px;
             }
         }
     }
