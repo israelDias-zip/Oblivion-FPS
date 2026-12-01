@@ -56,6 +56,7 @@ public class MiniMap : MonoBehaviour
     private int rows, cols;
     private char[,] grid;
     private float[,] memory;          // 0 = nunca visto/esquecido, 1 = lembrança fresca
+    private bool[,] everSeen;         // já passou por aqui alguma vez (para "lembrar de novo")
     private Color32[] pixels;
     private float forgetTimer;
     private Texture2D tex;
@@ -142,6 +143,7 @@ public class MiniMap : MonoBehaviour
                 int r = pr + dr, c = pc + dc;
                 if (r < 0 || r >= rows || c < 0 || c >= cols || memory[r, c] >= 1f) continue;
                 memory[r, c] = 1f;
+                everSeen[r, c] = true;
                 PaintCell(r, c);
                 changed = true;
             }
@@ -198,6 +200,16 @@ public class MiniMap : MonoBehaviour
     /// <summary>Memória (0-1) de uma célula. Útil para outros sistemas.</summary>
     public float GetMemory(int r, int c) =>
         (memory != null && r >= 0 && r < rows && c >= 0 && c < cols) ? memory[r, c] : 0f;
+
+    /// <summary>Tudo o que o jogador já viu volta ao mapa (ao encarar uma lembrança).</summary>
+    public void RecallAll()
+    {
+        if (memory == null) return;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+                if (everSeen[r, c]) { memory[r, c] = 1f; PaintCell(r, c); }
+        ApplyTexture();
+    }
 
     /// <summary>Apaga de uma vez a memória de tudo que está longe do jogador (jumpscares, eventos).</summary>
     public void ShatterMemory(float amount)
@@ -258,6 +270,7 @@ public class MiniMap : MonoBehaviour
         cols = mazeRows[0].Length;
         grid = new char[rows, cols];
         memory = new float[rows, cols];
+        everSeen = new bool[rows, cols];
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols; c++)
                 grid[r, c] = c < mazeRows[r].Length ? mazeRows[r][c] : '#';
@@ -275,7 +288,7 @@ public class MiniMap : MonoBehaviour
         for (int r = 0; r < rows; r++)
             for (int c = 0; c < cols; c++)
             {
-                if (!revealOnlyExplored) memory[r, c] = 1f;
+                if (!revealOnlyExplored) { memory[r, c] = 1f; everSeen[r, c] = true; }
                 PaintCell(r, c);
             }
         ApplyTexture();

@@ -27,17 +27,17 @@ using UnityEngine.UI;
 /// (a cena precisa já ter sido montada por "Montar Cena Completa").
 /// Pode rodar de novo quantas vezes quiser: ele apaga o labirinto anterior.
 ///
-/// MAPA (visto de cima; o início S fica embaixo e o jogador olha para "cima"):
+/// MAPA (visto de cima; norte = +Z):
 ///   ###########E#      E saída (porta na parede do fundo)
-///   #......X#**.#      # parede     * caminho certo
-///   #.#######*###      S início
-///   #......X#*#X#      X gatilho de caminho errado (perde sanidade)
-///   #.#.#####*#.#
-///   #.#.#*****.X#
-///   #.#.#*#####.#
-///   #.#X#*#X..#.#
-///   #.###*###.#.#
-///   #..X.S#X....#
+///   #......5#...#      # parede
+///   #.#######.###      S início, na sala central (2x2 com a mesa)
+///   #.......#.#1#      1-5 lembranças: Negação, Raiva, Barganha,
+///   #.#.#####.#.#          Depressão, Aceitação (perto -> longe)
+///   #.#.#.S.....#
+///   #.#.#..####.#
+///   #.#4#.#3..#.#
+///   #.###.###.#.#
+///   #.....#2....#
 ///   #############
 /// </summary>
 public static class OblivionMazeBuilder
@@ -59,7 +59,8 @@ public static class OblivionMazeBuilder
     const int Rows = 11;
     const int Cols = 13;
     const int CenterCol = 6;
-    const int StartR = 9, StartC = 5;
+    const int StartR = 5, StartC = 6;      // centro do mapa: o protagonista acorda na sala central
+    const int RoomR = 6, RoomC = 6;        // célula extra aberta que transforma o centro numa sala 2x2
     const int ExitRoomR = 1, ExitC = 11;   // sala da saída; a porta fica na parede norte dela
     const string MatFolder = "Assets/Materials";
     const string GenFolder = "Assets/Generated";
@@ -139,6 +140,7 @@ public static class OblivionMazeBuilder
         DestroyIfExists("MazeExit");
         DestroyIfExists("Apparition");
         DestroyIfExists("Ambience");
+        DestroyIfExists("Story");
         EnsureFolder(GenFolder);
 
         var rng = new System.Random(7);
@@ -162,10 +164,12 @@ public static class OblivionMazeBuilder
 
         BuildApparition(map, mats, sb);
         BuildHudExtras(player, map, exit, sb);
+        BuildCentralRoom(mats, root, sb);
+        BuildStory(map, mats, root, sb);
 
-        // Player no início (sala 4,2 -> célula 9,5), olhando para +Z (passagem aberta)
+        // Player acorda na sala central, olhando para a mesa com as duas cadeiras
         player.transform.position = CellPos(StartR, StartC) + new Vector3(0f, 0.1f, 0f);
-        player.transform.rotation = Quaternion.identity;
+        player.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
 
         var scene = EditorSceneManager.GetActiveScene();
         EditorSceneManager.MarkSceneDirty(scene);
@@ -194,6 +198,7 @@ public static class OblivionMazeBuilder
         for (int e = 0; e < Edges.GetLength(0); e++)
             m[Edges[e, 0] + Edges[e, 2] + 1, Edges[e, 1] + Edges[e, 3] + 1] = '.';
         m[ExitRoomR - 1, ExitC] = 'E'; // nicho atrás da porta
+        m[RoomR, RoomC] = '.';         // sala central (junto com 5,5 / 5,6 / 6,5)
         return m;
     }
 
@@ -578,6 +583,174 @@ public static class OblivionMazeBuilder
         app.SetSpots(spots.ToArray());
         EditorUtility.SetDirty(app);
         sb.AppendLine("• Aparição: " + spots.Count + " pontos possíveis nos becos");
+    }
+
+    // ═════════════════════════════════════════════════════════════════════
+    //  História: sala central e fragmentos de memória
+    // ═════════════════════════════════════════════════════════════════════
+    /// <summary>Mesa posta para dois, uma cadeira caída. É a primeira coisa que o jogador vê.</summary>
+    static void BuildCentralRoom(Mats mats, Transform root, StringBuilder sb)
+    {
+        var room = new GameObject("CentralRoom").transform;
+        room.SetParent(root, false);
+        room.position = CellPos(RoomR, RoomC) + new Vector3(-0.4f, 0f, 0.6f);
+
+        // Mesa
+        var table = new GameObject("Table").transform;
+        table.SetParent(room, false);
+        Prim(PrimitiveType.Cube, "Top", table, new Vector3(0f, 0.78f, 0f), new Vector3(1.3f, 0.06f, 0.85f), mats.wood);
+        foreach (var lx in new[] { -0.58f, 0.58f })
+            foreach (var lz in new[] { -0.36f, 0.36f })
+                Prim(PrimitiveType.Cube, "Leg", table, new Vector3(lx, 0.38f, lz), new Vector3(0.06f, 0.76f, 0.06f), mats.wood);
+        var tcol = table.gameObject.AddComponent<BoxCollider>();
+        tcol.center = new Vector3(0f, 0.4f, 0f);
+        tcol.size = new Vector3(1.3f, 0.8f, 0.85f);
+
+        // Duas xícaras: uma ainda cheia, a outra nunca usada
+        Prim(PrimitiveType.Cylinder, "CupA", table, new Vector3(-0.3f, 0.85f, -0.15f), new Vector3(0.09f, 0.05f, 0.09f), mats.wax);
+        Prim(PrimitiveType.Cylinder, "CupB", table, new Vector3(0.3f, 0.85f, 0.12f), new Vector3(0.09f, 0.05f, 0.09f), mats.wax);
+
+        // Cadeira do protagonista (em pé) e a outra caída no chão
+        MakeChair(room, mats, new Vector3(0f, 0f, -0.75f), Quaternion.identity);
+        MakeChair(room, mats, new Vector3(0.35f, 0.22f, 1.05f), Quaternion.Euler(-80f, 160f, 8f));
+
+        sb.AppendLine("• Sala central: mesa posta para dois e uma cadeira caída");
+    }
+
+    static void MakeChair(Transform parent, Mats mats, Vector3 pos, Quaternion rot)
+    {
+        var chair = new GameObject("Chair").transform;
+        chair.SetParent(parent, false);
+        chair.localPosition = pos;
+        chair.localRotation = rot;
+        Prim(PrimitiveType.Cube, "Seat", chair, new Vector3(0f, 0.46f, 0f), new Vector3(0.45f, 0.05f, 0.45f), mats.wood);
+        Prim(PrimitiveType.Cube, "Back", chair, new Vector3(0f, 0.75f, -0.2f), new Vector3(0.45f, 0.55f, 0.05f), mats.wood);
+        foreach (var lx in new[] { -0.19f, 0.19f })
+            foreach (var lz in new[] { -0.19f, 0.19f })
+                Prim(PrimitiveType.Cube, "Leg", chair, new Vector3(lx, 0.22f, lz), new Vector3(0.04f, 0.44f, 0.04f), mats.wood);
+    }
+
+    /// <summary>
+    /// Cria o StoryManager e espalha as 5 lembranças pelos becos, da mais
+    /// perto do centro (Negação) até a mais longe (Aceitação).
+    /// </summary>
+    static void BuildStory(char[,] map, Mats mats, Transform root, StringBuilder sb)
+    {
+        new GameObject("Story").AddComponent<StoryManager>();
+
+        // Distância a pé (BFS) a partir do início
+        var dist = new int[Rows, Cols];
+        for (int r = 0; r < Rows; r++) for (int c = 0; c < Cols; c++) dist[r, c] = -1;
+        var q = new Queue<Vector2Int>();
+        dist[StartR, StartC] = 0;
+        q.Enqueue(new Vector2Int(StartR, StartC));
+        while (q.Count > 0)
+        {
+            var p = q.Dequeue();
+            for (int d = 0; d < 4; d++)
+            {
+                int nr = p.x + DR[d], nc = p.y + DC[d];
+                if (!IsOpen(map, nr, nc) || map[nr, nc] == 'E' || dist[nr, nc] >= 0) continue;
+                dist[nr, nc] = dist[p.x, p.y] + 1;
+                q.Enqueue(new Vector2Int(nr, nc));
+            }
+        }
+
+        var deadEnds = new List<Vector2Int>();
+        for (int r = 0; r < Rows; r++)
+            for (int c = 0; c < Cols; c++)
+                if (map[r, c] == '.' && dist[r, c] >= 3 && OpenNeighbors(map, r, c) == 1)
+                    deadEnds.Add(new Vector2Int(r, c));
+        deadEnds.Sort((a, b) => dist[a.x, a.y].CompareTo(dist[b.x, b.y]));
+
+        // Escolhe 5 espalhados ao longo da lista (perto -> longe)
+        var chosen = new List<Vector2Int>();
+        int n = Mathf.Min(StoryData.StageCount, deadEnds.Count);
+        for (int i = 0; i < n; i++)
+        {
+            int idx = n == 1 ? deadEnds.Count - 1 : Mathf.RoundToInt(i * (deadEnds.Count - 1) / (float)(n - 1));
+            if (!chosen.Contains(deadEnds[idx])) chosen.Add(deadEnds[idx]);
+        }
+
+        var parent = new GameObject("Memories").transform;
+        parent.SetParent(root, false);
+        for (int i = 0; i < chosen.Count; i++)
+            MakeFragment(parent, map, chosen[i], i, mats);
+
+        sb.AppendLine("• " + chosen.Count + " lembranças (estágios do luto) espalhadas pelos becos");
+        if (chosen.Count < StoryData.StageCount)
+            sb.AppendLine("  ⚠ Só havia " + deadEnds.Count + " becos: faltam lembranças!");
+    }
+
+    static void MakeFragment(Transform parent, char[,] map, Vector2Int cell, int stage, Mats mats)
+    {
+        int open = 0;
+        for (int d = 0; d < 4; d++) if (IsOpen(map, cell.x + DR[d], cell.y + DC[d])) open = d;
+        Vector3 back = -DV[open]; // fundo do beco
+
+        var go = new GameObject("Memory_" + (stage + 1) + "_" + StoryData.StageNames[stage]);
+        go.transform.SetParent(parent, false);
+        go.transform.position = CellPos(cell.x, cell.y) + back * 0.9f;
+        go.transform.rotation = Quaternion.LookRotation(DV[open]); // de frente para quem chega
+
+        var pedestal = Prim(PrimitiveType.Cube, "Pedestal", go.transform, new Vector3(0f, 0.45f, 0f), new Vector3(0.55f, 0.9f, 0.55f), mats.frame);
+        pedestal.AddComponent<BoxCollider>();
+
+        var visual = new GameObject("Object").transform;
+        visual.SetParent(go.transform, false);
+        visual.localPosition = new Vector3(0f, 1.2f, 0f);
+        switch (stage)
+        {
+            case 0: // xícara trincada
+                Prim(PrimitiveType.Cylinder, "Cup", visual, Vector3.zero, new Vector3(0.14f, 0.08f, 0.14f), mats.wax);
+                Prim(PrimitiveType.Cube, "Handle", visual, new Vector3(0.09f, 0f, 0f), new Vector3(0.04f, 0.08f, 0.02f), mats.wax);
+                Prim(PrimitiveType.Cylinder, "Saucer", visual, new Vector3(0f, -0.08f, 0f), new Vector3(0.24f, 0.008f, 0.24f), mats.wax);
+                break;
+            case 1: // retrato rasgado (só metade da moldura)
+                Prim(PrimitiveType.Cube, "Frame", visual, Vector3.zero, new Vector3(0.2f, 0.4f, 0.03f), mats.wood);
+                Prim(PrimitiveType.Cube, "Photo", visual, new Vector3(0f, 0f, 0.012f), new Vector3(0.15f, 0.34f, 0.012f), mats.wax);
+                break;
+            case 2: // relógio parado
+                var clock = Prim(PrimitiveType.Cylinder, "Body", visual, Vector3.zero, new Vector3(0.28f, 0.02f, 0.28f), mats.iron);
+                clock.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                var face = Prim(PrimitiveType.Cylinder, "Face", visual, new Vector3(0f, 0f, 0.022f), new Vector3(0.24f, 0.004f, 0.24f), mats.wax);
+                face.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                Prim(PrimitiveType.Cube, "Hour", visual, new Vector3(0.03f, 0.02f, 0.03f), new Vector3(0.012f, 0.07f, 0.005f), mats.iron)
+                    .transform.localRotation = Quaternion.Euler(0f, 0f, -50f);
+                Prim(PrimitiveType.Cube, "Minute", visual, new Vector3(-0.02f, 0.04f, 0.03f), new Vector3(0.01f, 0.1f, 0.005f), mats.iron)
+                    .transform.localRotation = Quaternion.Euler(0f, 0f, 25f);
+                break;
+            case 3: // carta não enviada
+                var letter = Prim(PrimitiveType.Cube, "Letter", visual, Vector3.zero, new Vector3(0.3f, 0.2f, 0.006f), mats.wax);
+                letter.transform.localRotation = Quaternion.Euler(-15f, 0f, 8f);
+                break;
+            default: // chave
+                var shaft = Prim(PrimitiveType.Cylinder, "Shaft", visual, Vector3.zero, new Vector3(0.025f, 0.11f, 0.025f), mats.iron);
+                shaft.transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                Prim(PrimitiveType.Sphere, "Bow", visual, new Vector3(-0.13f, 0f, 0f), new Vector3(0.08f, 0.08f, 0.02f), mats.iron);
+                Prim(PrimitiveType.Cube, "Tooth1", visual, new Vector3(0.08f, -0.025f, 0f), new Vector3(0.02f, 0.04f, 0.015f), mats.iron);
+                Prim(PrimitiveType.Cube, "Tooth2", visual, new Vector3(0.04f, -0.02f, 0f), new Vector3(0.02f, 0.03f, 0.015f), mats.iron);
+                break;
+        }
+
+        var lgo = new GameObject("MemoryLight");
+        lgo.transform.SetParent(go.transform, false);
+        lgo.transform.localPosition = new Vector3(0f, 1.6f, 0.35f);
+        var l = lgo.AddComponent<Light>();
+        l.type = LightType.Point;
+        l.color = new Color(0.7f, 0.78f, 1f);
+        l.intensity = 1.5f;
+        l.range = 3.8f;
+        l.shadows = LightShadows.None;
+
+        var trig = go.AddComponent<SphereCollider>();
+        trig.isTrigger = true;
+        trig.center = new Vector3(0f, 1.2f, 0f);
+        trig.radius = 0.45f;
+
+        var frag = go.AddComponent<MemoryFragment>();
+        frag.Setup(stage, visual, l);
+        EditorUtility.SetDirty(frag);
     }
 
     // ═════════════════════════════════════════════════════════════════════
